@@ -8,7 +8,10 @@ dart run flutter_launcher_icons
 
 # Windows: local_auth_windows still uses the deprecated /await coroutine flag, which is a hard
 # error on newer MSVC (VS 2026+) — silence it since the plugin's own CMakeLists.txt isn't ours to edit
-PUBCACHE="$(dart pub cache dir 2>/dev/null || echo "$HOME/.pub-cache")"
+PUBCACHE="${PUB_CACHE:-$HOME/.pub-cache}"
+if command -v cygpath >/dev/null 2>&1; then
+  PUBCACHE="$(cygpath -u "$PUBCACHE")"
+fi
 find "$PUBCACHE" -path "*local_auth_windows*/windows/CMakeLists.txt" 2>/dev/null | while read -r f; do
   grep -q SILENCE_EXPERIMENTAL "$f" || sed -i \
     's#target_compile_options(${PLUGIN_NAME} PRIVATE /await)#target_compile_options(${PLUGIN_NAME} PRIVATE /await)\ntarget_compile_definitions(${PLUGIN_NAME} PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)#' "$f"
