@@ -99,16 +99,18 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _pickKey() async {
-    final r = await FilePicker.platform.pickFiles();
-    final path = r?.files.single.path;
+    final r = await FilePicker.pickFiles();
+    if (r.isEmpty) return;
+    final path = r.single.path;
     if (path != null) setState(() => _keyfile = path);
   }
 
   Future<void> _genKey() async {
     final rnd = Random.secure();
     final bytes = Uint8List.fromList(List.generate(64, (_) => rnd.nextInt(256)));
-    final path = await FilePicker.platform.saveFile(dialogTitle: 'Save your Hush key file', fileName: 'hush.key', bytes: bytes);
-    if (path == null) return;
+    final uri = await FilePicker.saveFile(dialogTitle: 'Save your Hush key file', fileName: 'hush.key', bytes: bytes);
+    if (uri == null) return;
+    final path = uri.toFilePath();
     try {
       final f = File(path);
       if (!f.existsSync() || f.lengthSync() != bytes.length) await f.writeAsBytes(bytes);
