@@ -6,6 +6,14 @@ flutter create --project-name hush --org app.hush --platforms=android,ios,linux,
 flutter pub get
 dart run flutter_launcher_icons
 
+# Windows: local_auth_windows still uses the deprecated /await coroutine flag, which is a hard
+# error on newer MSVC (VS 2026+) — silence it since the plugin's own CMakeLists.txt isn't ours to edit
+PUBCACHE="$(dart pub cache dir 2>/dev/null || echo "$HOME/.pub-cache")"
+find "$PUBCACHE" -path "*local_auth_windows*/windows/CMakeLists.txt" 2>/dev/null | while read -r f; do
+  grep -q SILENCE_EXPERIMENTAL "$f" || sed -i \
+    's#target_compile_options(${PLUGIN_NAME} PRIVATE /await)#target_compile_options(${PLUGIN_NAME} PRIVATE /await)\ntarget_compile_definitions(${PLUGIN_NAME} PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)#' "$f"
+done
+
 # Android: internet + biometrics, FragmentActivity for local_auth, and extract native libs (libarti.so must be executable on disk)
 M=android/app/src/main/AndroidManifest.xml
 grep -q 'android.permission.INTERNET' $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application android:extractNativeLibs="true"|' $M
@@ -13,8 +21,10 @@ for f in $(find android/app/src/main -name MainActivity.kt); do sed -i 's/Flutte
 G=$(ls android/app/build.gradle.kts android/app/build.gradle 2>/dev/null | head -1)
 if [ "${G##*.}" = "kts" ]; then
   grep -q useLegacyPackaging $G || printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> $G
+  sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/' $G
 else
   grep -q useLegacyPackaging $G || printf '\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n' >> $G
+  sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 36/' $G
 fi
 
 # Linux / Windows: ship the Rust library and the Tor program next to the app
