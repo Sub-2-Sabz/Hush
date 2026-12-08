@@ -158,8 +158,9 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Future<void> _attach() async {
-    final r = await FilePicker.platform.pickFiles();
-    final path = r?.files.single.path;
+    final r = await FilePicker.pickFiles();
+    if (r.isEmpty) return;
+    final path = r.single.path;
     if (path != null) h.submit('/send $path');
   }
 
