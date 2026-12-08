@@ -1,0 +1,15 @@
+[package]
+name = "hush_ffi"
+version = "0.2.0"
+edition = "2021"
+
+[lib]
+name = "hush_core"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+hush = { path = ".." }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
+serde_json = "1"
+anyhow = "1"
+blake2 = "0.10"

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run once from hush/app after installing Flutter. Creates platform folders and wires in the Rust core + bundled Tor.
+set -e
+cd "$(dirname "$0")/.."
+flutter create --project-name hush --org app.hush --platforms=android,ios,linux,windows,macos .
+flutter pub get
+dart run flutter_launcher_icons
+
+# Android: internet + biometrics, FragmentActivity for local_auth, and extract native libs (libarti.so must be executable on disk)
+M=android/app/src/main/AndroidManifest.xml
+grep -q 'android.permission.INTERNET' $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application android:extractNativeLibs="true"|' $M
+for f in $(find android/app/src/main -name MainActivity.kt); do sed -i 's/FlutterActivity/FlutterFragmentActivity/g' $f; done
+G=$(ls android/app/build.gradle.kts android/app/build.gradle 2>/dev/null | head -1)
+if [ "${G##*.}" = "kts" ]; then
+  grep -q useLegacyPackaging $G || printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> $G
+else
+  grep -q useLegacyPackaging $G || printf '\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n' >> $G
+fi
+
+# Linux / Windows: ship the Rust library and the Tor program next to the app
+mkdir -p native
+if [ -f linux/CMakeLists.txt ] && ! grep -q hush_core linux/CMakeLists.txt; then
+  {
+    echo 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/libhush_core.so" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)'
+    echo 'install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../native/arti" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)'
+  } >> linux/CMakeLists.txt
+fi
+if [ -f windows/CMakeLists.txt ] && ! grep -q hush_core windows/CMakeLists.txt; then
+  {
+    echo 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/hush_core.dll" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)'
+    echo 'install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../native/arti.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)'
+  } >> windows/CMakeLists.txt
+fi
+echo "Setup done."
