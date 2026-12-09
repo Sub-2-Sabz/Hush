@@ -1635,7 +1635,7 @@ impl App {
                         use std::io::Read;
                         let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
                         let mut buf = Vec::new();
-                        f.by_ref().take(cap as u64 + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                        Read::take(&mut f, cap as u64 + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
                         media::prepare(buf, video, cap).map_err(|e| e.to_string())
                     })();
                     let _ = tx.send(Local::ProfMedia { slot, res: r });
