@@ -3,6 +3,7 @@ use blake2::{Blake2s256, Digest};
 use hush::crypto::*;
 use hush::ident::*;
 use hush::net::{self, Ev, Link, Net};
+use hush::media;
 use hush::proto::*;
 use hush::util::*;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -22,6 +23,7 @@ pub enum Key {
     Chan(String, String),
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Msg {
     pub ts: u64,
     pub who: String,
@@ -44,6 +46,8 @@ pub enum Local {
     Tor(std::result::Result<(u16, String), String>),
     Lan { pk: [u8; 32], addr: String },
     Err(String),
+    ProfMedia { slot: String, res: std::result::Result<Vec<u8>, String> },
+    Served(([u8; 32], [u8; 32])),
 }
 
 struct Conn {
@@ -132,6 +136,9 @@ pub const HELP: &[&str] = &[
     "/get <n>                     EFSSS: accept incoming file n",
     "/files                       list transfers",
     "/tz <minutes>                set your UTC offset, e.g. /tz 360",
+    "/ttl <seconds>               auto-delete messages in this chat after N seconds (0 = keep)",
+    "/pset <json>                 set profile text: name, bio, color, font, fx",
+    "/pmedia av|bn|ef <path|->    set (or clear with -) profile picture, banner or video effect",
     "Tab / Ctrl-N / Ctrl-P switch chats · PgUp/PgDn scroll · Ctrl-C quit",
 ];
 
@@ -162,6 +169,38 @@ pub struct App {
     incoming: Vec<In>,
     outgoing: HashMap<[u8; 16], OutFile>,
     streaming: HashSet<[u8; 16]>,
+    dirty: bool,
+    want: HashMap<[u8; 32], Dl>,
+    serving: HashSet<([u8; 32], [u8; 32])>,
+}
+
+/// A profile picture / banner / effect we are downloading from a contact.
+struct Dl {
+    from: [u8; 32],
+    size: usize,
+    cap: usize,
+    video: bool,
+    next: u32,
+    buf: Vec<u8>,
+}
+
+fn key_str(k: &Key) -> String {
+    match k {
+        Key::Dm(p) => format!("dm:{}", hex(p)),
+        Key::Group(g) => format!("g:{}", hex(g)),
+        Key::Chan(s, c) => format!("c:{s}/{c}"),
+    }
+}
+
+fn parse_key(s: &str) -> Option<Key> {
+    if let Some(h) = s.strip_prefix("dm:") {
+        return unhex32(h).ok().map(Key::Dm);
+    }
+    if let Some(h) = s.strip_prefix("g:") {
+        return unhex(h).ok().and_then(|v| <[u8; 16]>::try_from(v).ok()).map(Key::Group);
+    }
+    let (a, b) = s.strip_prefix("c:")?.split_once('/')?;
+    Some(Key::Chan(a.to_string(), b.to_string()))
 }
 
 fn kdf_pass() -> String {
@@ -228,6 +267,9 @@ impl App {
             incoming: vec![],
             outgoing: HashMap::new(),
             streaming: HashSet::new(),
+            dirty: false,
+            want: HashMap::new(),
+            serving: HashSet::new(),
         };
         let keys: Vec<Key> = a
             .vault
@@ -243,6 +285,7 @@ impl App {
             a.idx_of(&k);
         }
         a.refresh_allowed();
+        a.load_history();
         a.sys("welcome to hush. type /help. nothing is stored on any server; your vault is encrypted.");
         a
     }
@@ -299,7 +342,9 @@ impl App {
             .map(|(i, c)| {
                 let online = matches!(&c.key, Some(Key::Dm(pk)) if self.by_peer.contains_key(pk));
                 let last: String = c.lines.last().map(|m| m.text.chars().take(60).collect()).unwrap_or_default();
-                json!({"i":i,"title":c.title,"kind":kind(&c.key),"unread":c.unread,"online":online,"last":last})
+                json!({"i":i,"title":c.title,"kind":kind(&c.key),"unread":c.unread,"online":online,"last":last,
+                    "pk": match &c.key { Some(Key::Dm(pk)) => hex(pk), _ => String::new() },
+                    "ttl": self.ttl_of(&c.key)})
             })
             .collect();
         let lines: Vec<_> = self.convos[self.cur]
@@ -314,14 +359,16 @@ impl App {
             .vault
             .contacts
             .iter()
-            .map(|c| json!({"name":c.name,"fp":unhex32(&c.pk).map(|p| fp(&p)).unwrap_or_default()}))
+            .map(|c| json!({"name":c.name,"fp":unhex32(&c.pk).map(|p| fp(&p)).unwrap_or_default(),"pk":c.pk,
+                "profile": self.pjson(self.vault.profiles.get(&c.pk))}))
             .collect();
         let addr = self.my_addr.clone().unwrap_or_default();
         json!({
             "cur": self.cur, "header": self.header(), "fp": fp(&self.ident.pk),
             "id": hex(&self.ident.pk), "invite": format!("{}@{}", hex(&self.ident.pk), addr),
             "addr": addr, "tor": self.tor, "status": self.status, "tz": self.vault.tz,
-            "contacts": contacts, "convos": convos, "lines": lines
+            "contacts": contacts, "convos": convos, "lines": lines,
+            "me": self.pjson(Some(&self.vault.profile))
         })
         .to_string()
     }
@@ -366,20 +413,41 @@ impl App {
     }
 
     fn put(&mut self, i: usize, who: &str, text: &str, sys: bool) {
+        self.put_at(i, now(), who, text, sys, false);
+    }
+
+    /// `ts` is the sender's signed timestamp (capped at "now"). `dedupe` drops relay replays.
+    fn put_at(&mut self, i: usize, ts: u64, who: &str, text: &str, sys: bool, dedupe: bool) {
         let text: String = clean(text).chars().take(MAX_TEXT * 2).collect();
+        let who = clean(who);
+        let ts = ts.min(now());
+        let unread = i != self.cur;
         let c = &mut self.convos[i];
-        c.lines.push(Msg { ts: now(), who: clean(who), col: col_of(who), text, sys });
+        if dedupe
+            && c.lines.iter().rev().take(300).any(|m| !m.sys && m.who == who && m.text == text && m.ts.abs_diff(ts) <= 5)
+        {
+            return;
+        }
+        let pos = c.lines.iter().rposition(|m| m.ts <= ts).map_or(0, |p| p + 1);
+        let col = col_of(&who);
+        c.lines.insert(pos, Msg { ts, who, col, text, sys });
         if c.lines.len() > 2000 {
             c.lines.drain(..500);
         }
-        if i != self.cur {
+        if unread {
             c.unread += 1;
         }
+        self.dirty = true;
     }
 
     fn push(&mut self, k: &Key, who: &str, text: &str, sys: bool) {
         let i = self.idx_of(k);
         self.put(i, who, text, sys);
+    }
+
+    fn push_at(&mut self, k: &Key, ts: u64, who: &str, text: &str) {
+        let i = self.idx_of(k);
+        self.put_at(i, ts, who, text, false, matches!(k, Key::Chan(..)));
     }
 
     fn sys(&mut self, text: &str) {
@@ -518,6 +586,7 @@ impl App {
             Ev::Frame { id, data } => self.on_frame(id, data).await,
             Ev::Down { id } => {
                 if let Some(c) = self.conns.remove(&id) {
+                    self.want.retain(|_, d| d.from != c.peer);
                     if self.by_peer.get(&c.peer) == Some(&id) {
                         self.by_peer.remove(&c.peer);
                         let n = self.name_of(&c.peer);
@@ -558,6 +627,7 @@ impl App {
             return;
         }
         self.push(&Key::Dm(peer), "", &format!("● {name} connected (fingerprint {})", fp(&peer)), true);
+        self.send_profile(peer);
         if let Some(q) = self.pending.remove(&peer) {
             for f in q {
                 link.try_send(f);
@@ -593,10 +663,13 @@ impl App {
         let me = self.ident.pk;
         let k = Key::Dm(peer);
         match p {
-            Peer::Text(t) => self.handle(k, peer, Kind::Text(t)).await,
-            Peer::Offer(o) => self.handle(k, peer, Kind::Offer(o)).await,
-            Peer::Get { fid } => self.handle(k, peer, Kind::Get { fid, to: me }).await,
-            Peer::Chunk(c) => self.handle(k, peer, Kind::Chunk(c)).await,
+            Peer::Text(t) => self.handle(k, peer, Kind::Text(t), now()).await,
+            Peer::Offer(o) => self.handle(k, peer, Kind::Offer(o), now()).await,
+            Peer::Get { fid } => self.handle(k, peer, Kind::Get { fid, to: me }, now()).await,
+            Peer::Chunk(c) => self.handle(k, peer, Kind::Chunk(c), now()).await,
+            Peer::Profile(p) => self.on_profile(peer, p),
+            Peer::PGet { hash } => self.on_pget(peer, hash),
+            Peer::PData { hash, idx, last, data } => self.on_pdata(peer, hash, idx, last, data),
             Peer::Invite(g) => {
                 if !self.vault.contacts.iter().any(|c| c.pk == hex(&peer)) {
                     return;
@@ -633,7 +706,7 @@ impl App {
                         }
                     }
                 }
-                self.handle(Key::Group(gid), inner.from, inner.kind).await;
+                self.handle(Key::Group(gid), inner.from, inner.kind, inner.ts).await;
             }
         }
     }
@@ -660,18 +733,18 @@ impl App {
                 let Ok(inner) = open_sealed(&key, &aad_for_chan(&spk, &chan), &blob) else {
                     return; // wrong passcode or tampered: silently ignored
                 };
-                self.handle(Key::Chan(srv.name, chan), inner.from, inner.kind).await;
+                self.handle(Key::Chan(srv.name, chan), inner.from, inner.kind, inner.ts).await;
             }
         }
     }
 
     /// One place that understands decrypted, authenticated content.
-    async fn handle(&mut self, key: Key, from: [u8; 32], kind: Kind) {
+    async fn handle(&mut self, key: Key, from: [u8; 32], kind: Kind, ts: u64) {
         let who = self.name_of(&from);
         match kind {
             Kind::Text(t) => {
                 if t.chars().count() <= MAX_TEXT {
-                    self.push(&key, &who, &t, false);
+                    self.push_at(&key, ts, &who, &t);
                 }
             }
             Kind::Offer(o) => {
@@ -701,6 +774,237 @@ impl App {
                         self.push(&key, "", &format!("+ {n} joined the group"), true);
                     }
                 }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ history
+
+    fn ttl_of(&self, k: &Option<Key>) -> u32 {
+        k.as_ref().and_then(|k| self.vault.ttl.get(&key_str(k)).copied()).unwrap_or(0)
+    }
+
+    /// Delete messages older than each chat's timer.
+    fn prune(&mut self) -> bool {
+        let t = now();
+        let mut changed = false;
+        for i in 0..self.convos.len() {
+            let ttl = self.ttl_of(&self.convos[i].key);
+            if ttl == 0 {
+                continue;
+            }
+            let cut = t.saturating_sub(ttl as u64);
+            let c = &mut self.convos[i];
+            let n = c.lines.len();
+            c.lines.retain(|m| m.ts >= cut);
+            changed |= c.lines.len() != n;
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
+    }
+
+    fn load_history(&mut self) {
+        let Ok(raw) = std::fs::read(self.store.aux_path("history.bin")) else { return };
+        let Some(blob) = raw.strip_prefix(b"HHS1") else { return };
+        let Ok(pt) = self.store.open_aux("history", blob) else { return };
+        let Ok(map) = serde_json::from_slice::<HashMap<String, Vec<Msg>>>(&pt) else { return };
+        for (k, lines) in map {
+            let Some(key) = parse_key(&k) else { continue };
+            if let Some(i) = self.convos.iter().position(|c| c.key.as_ref() == Some(&key)) {
+                self.convos[i].lines = lines;
+            }
+        }
+        self.prune();
+    }
+
+    /// Write chat history (encrypted) if anything changed. Returns true if messages were pruned.
+    pub fn flush(&mut self) -> bool {
+        let pruned = self.prune();
+        if !self.dirty {
+            return pruned;
+        }
+        let mut map: HashMap<String, &[Msg]> = HashMap::new();
+        for c in &self.convos {
+            if let Some(k) = &c.key {
+                let n = c.lines.len();
+                map.insert(key_str(k), &c.lines[n.saturating_sub(500)..]);
+            }
+        }
+        let res = serde_json::to_vec(&map)
+            .map_err(anyhow::Error::from)
+            .and_then(|pt| self.store.seal_aux("history", &pt))
+            .and_then(|blob| {
+                let mut out = b"HHS1".to_vec();
+                out.extend(blob);
+                write_private(&self.store.aux_path("history.bin"), &out)
+            });
+        self.dirty = false;
+        if let Err(e) = res {
+            self.sys(&format!("could not save history: {e}"));
+        }
+        pruned
+    }
+
+    // ------------------------------------------------------------ profiles
+
+    fn is_contact(&self, pk: &[u8; 32]) -> bool {
+        let h = hex(pk);
+        self.vault.contacts.iter().any(|c| c.pk == h)
+    }
+
+    fn media_path(&self, h: &[u8; 32]) -> PathBuf {
+        self.dir.join("media").join(format!("{}.enc", hex(h)))
+    }
+
+    fn write_media(&self, h: &[u8; 32], d: &[u8]) -> Result<()> {
+        std::fs::create_dir_all(self.dir.join("media"))?;
+        let blob = self.store.seal_aux(&format!("media:{}", hex(h)), d)?;
+        write_private(&self.media_path(h), &blob)
+    }
+
+    fn read_media(&self, h: &[u8; 32]) -> Option<Vec<u8>> {
+        let raw = std::fs::read(self.media_path(h)).ok()?;
+        self.store.open_aux(&format!("media:{}", hex(h)), &raw).ok()
+    }
+
+    fn all_refs(&self) -> Vec<[u8; 32]> {
+        let mut v = vec![];
+        for p in std::iter::once(&self.vault.profile).chain(self.vault.profiles.values()) {
+            for m in [&p.av, &p.bn, &p.ef].into_iter().flatten() {
+                v.push(m.hash);
+            }
+        }
+        v
+    }
+
+    /// Decrypted media as base64, only for files that belong to a known profile.
+    pub fn media_b64(&self, hh: &str) -> Option<String> {
+        let h = unhex32(hh).ok()?;
+        if !self.all_refs().contains(&h) {
+            return None;
+        }
+        self.read_media(&h).map(|d| media::b64(&d))
+    }
+
+    /// Delete media no profile refers to any more.
+    fn gc_media(&self) {
+        let keep: HashSet<String> = self.all_refs().iter().map(|h| format!("{}.enc", hex(h))).collect();
+        if let Ok(rd) = std::fs::read_dir(self.dir.join("media")) {
+            for e in rd.flatten() {
+                if !keep.contains(&e.file_name().to_string_lossy().to_string()) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+
+    fn pjson(&self, p: Option<&Profile>) -> serde_json::Value {
+        use serde_json::json;
+        let Some(p) = p else { return serde_json::Value::Null };
+        let h = |m: &Option<MediaRef>| m.as_ref().filter(|r| self.media_path(&r.hash).exists()).map(|r| hex(&r.hash));
+        json!({"name":p.name,"bio":p.bio,"color":p.color,"font":p.font,"fx":p.fx,"av":h(&p.av),"bn":h(&p.bn),"ef":h(&p.ef)})
+    }
+
+    fn send_profile(&self, peer: [u8; 32]) {
+        if !self.is_contact(&peer) {
+            return;
+        }
+        let Some(c) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)) else { return };
+        if let Ok(f) = enc(&Peer::Profile(self.vault.profile.clone())) {
+            c.link.try_send(f);
+        }
+    }
+
+    fn broadcast_profile(&self) {
+        let pks: Vec<[u8; 32]> = self.by_peer.keys().copied().collect();
+        for p in pks {
+            self.send_profile(p);
+        }
+    }
+
+    fn on_profile(&mut self, peer: [u8; 32], mut p: Profile) {
+        if !self.is_contact(&peer) {
+            return;
+        }
+        p.sanitize();
+        let k = hex(&peer);
+        if self.vault.profiles.get(&k) != Some(&p) {
+            self.vault.profiles.insert(k, p.clone());
+            self.save();
+            self.gc_media();
+        }
+        let slots = [
+            (&p.av, media::MAX_AVATAR, false),
+            (&p.bn, media::MAX_BANNER, false),
+            (&p.ef, media::MAX_EFFECT, true),
+        ];
+        let mut asks = vec![];
+        for (m, cap, video) in slots {
+            let Some(r) = m else { continue };
+            if self.media_path(&r.hash).exists() || self.want.contains_key(&r.hash) || self.want.len() >= 6 {
+                continue;
+            }
+            self.want.insert(r.hash, Dl { from: peer, size: r.size as usize, cap, video, next: 0, buf: Vec::new() });
+            asks.push(r.hash);
+        }
+        if let Some(c) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)) {
+            for h in asks {
+                if let Ok(f) = enc(&Peer::PGet { hash: h }) {
+                    c.link.try_send(f);
+                }
+            }
+        }
+    }
+
+    fn on_pget(&mut self, peer: [u8; 32], hash: [u8; 32]) {
+        if !self.is_contact(&peer) {
+            return;
+        }
+        let p = &self.vault.profile;
+        if ![&p.av, &p.bn, &p.ef].iter().any(|m| matches!(m, Some(r) if r.hash == hash)) {
+            return;
+        }
+        let Some(link) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)).map(|c| c.link.clone()) else { return };
+        if self.serving.len() >= 6 || !self.serving.insert((peer, hash)) {
+            return;
+        }
+        let data = self.read_media(&hash);
+        let tx = self.loc.clone();
+        tokio::spawn(async move {
+            if let Some(d) = data {
+                let total = d.len();
+                for (i, ch) in d.chunks(CHUNK).enumerate() {
+                    let last = (i + 1) * CHUNK >= total;
+                    let Ok(f) = enc(&Peer::PData { hash, idx: i as u32, last, data: ch.to_vec() }) else { break };
+                    if link.send(f).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(Local::Served((peer, hash)));
+        });
+    }
+
+    fn on_pdata(&mut self, peer: [u8; 32], hash: [u8; 32], idx: u32, last: bool, data: Vec<u8>) {
+        let Some(d) = self.want.get_mut(&hash) else { return };
+        if d.from != peer || idx != d.next || data.len() > CHUNK || d.buf.len() + data.len() > d.size {
+            self.want.remove(&hash);
+            return;
+        }
+        d.buf.extend_from_slice(&data);
+        d.next += 1;
+        if !last {
+            return;
+        }
+        let Some(d) = self.want.remove(&hash) else { return };
+        let ok = d.buf.len() == d.size
+            && Blake2s256::digest(&d.buf).as_slice() == &hash[..]
+            && media::check(&d.buf, d.video, d.cap).is_ok();
+        if ok {
+            if let Err(e) = self.write_media(&hash, &d.buf) {
+                self.sys(&format!("could not save profile media: {e}"));
             }
         }
     }
@@ -823,6 +1127,30 @@ impl App {
                     self.dial(pk, addr);
                 }
             }
+            Local::Served(k) => {
+                self.serving.remove(&k);
+            }
+            Local::ProfMedia { slot, res } => match res {
+                Err(e) => self.note(&format!("error: {e}")),
+                Ok(data) => {
+                    let hash: [u8; 32] = Blake2s256::digest(&data).into();
+                    let r = MediaRef { hash, size: data.len() as u32 };
+                    if let Err(e) = self.write_media(&hash, &data) {
+                        self.note(&format!("error: {e}"));
+                        return;
+                    }
+                    let p = &mut self.vault.profile;
+                    match slot.as_str() {
+                        "av" => p.av = Some(r),
+                        "bn" => p.bn = Some(r),
+                        "ef" => p.ef = Some(r),
+                        _ => return,
+                    }
+                    self.save();
+                    self.gc_media();
+                    self.broadcast_profile();
+                }
+            },
             Local::Sent { fid, err } => {
                 self.streaming.remove(&fid);
                 if let Some(o) = self.outgoing.get(&fid) {
@@ -900,6 +1228,11 @@ impl App {
                 if p == self.ident.pk || host.map(|h| h != self.ident.pk && h != p).unwrap_or(false) {
                     continue;
                 }
+                todo.push((p, a));
+            }
+        }
+        for c in &self.vault.contacts {
+            if let (Ok(p), Some(a)) = (unhex32(&c.pk), c.addr.clone()) {
                 todo.push((p, a));
             }
         }
@@ -1234,6 +1567,78 @@ impl App {
                         Ok(hash) => Local::Offer { key, path: pb, name, size: md.len(), hash },
                         Err(e) => Local::Err(e.to_string()),
                     });
+                });
+            }
+            "ttl" => {
+                let secs: u32 = a.get(1).ok_or_else(|| anyhow!("usage: /ttl <seconds>"))?.parse()?;
+                let key = self.convos[self.cur].key.clone().ok_or_else(|| anyhow!("open a chat first"))?;
+                if secs == 0 {
+                    self.vault.ttl.remove(&key_str(&key));
+                } else {
+                    self.vault.ttl.insert(key_str(&key), secs);
+                }
+                self.save();
+                self.prune();
+                self.note(&if secs == 0 { "messages are kept".to_string() } else { format!("messages in this chat now delete after {secs} s") });
+            }
+            "pset" => {
+                let j = line[1..].trim_start()[4..].trim();
+                let v: serde_json::Value = serde_json::from_str(j)?;
+                let p = &mut self.vault.profile;
+                if let Some(s) = v["name"].as_str() {
+                    p.name = clean(s).chars().take(MAX_NAME).collect();
+                }
+                if let Some(s) = v["bio"].as_str() {
+                    p.bio = clean(s).chars().take(MAX_BIO).collect();
+                }
+                if let Some(n) = v["color"].as_u64() {
+                    p.color = if n == 0 { 0 } else { (n as u32) | 0xFF00_0000 };
+                }
+                if let Some(n) = v["font"].as_u64() {
+                    p.font = n.min(8) as u8;
+                }
+                if let Some(n) = v["fx"].as_u64() {
+                    p.fx = n.min(8) as u8;
+                }
+                self.save();
+                self.broadcast_profile();
+            }
+            "pmedia" => {
+                let rest = line[1..].trim_start()[6..].trim();
+                let (slot, path) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                let path = path.trim().trim_matches('"').to_string();
+                let (cap, video) = match slot {
+                    "av" => (media::MAX_AVATAR, false),
+                    "bn" => (media::MAX_BANNER, false),
+                    "ef" => (media::MAX_EFFECT, true),
+                    _ => bail!("usage: /pmedia av|bn|ef <path|->"),
+                };
+                if path.is_empty() {
+                    bail!("usage: /pmedia av|bn|ef <path|->");
+                }
+                if path == "-" {
+                    let p = &mut self.vault.profile;
+                    match slot {
+                        "av" => p.av = None,
+                        "bn" => p.bn = None,
+                        _ => p.ef = None,
+                    }
+                    self.save();
+                    self.gc_media();
+                    self.broadcast_profile();
+                    return Ok(());
+                }
+                let tx = self.loc.clone();
+                let slot = slot.to_string();
+                tokio::task::spawn_blocking(move || {
+                    let r = (|| -> std::result::Result<Vec<u8>, String> {
+                        use std::io::Read;
+                        let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+                        let mut buf = Vec::new();
+                        f.by_ref().take(cap as u64 + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                        media::prepare(buf, video, cap).map_err(|e| e.to_string())
+                    })();
+                    let _ = tx.send(Local::ProfMedia { slot, res: r });
                 });
             }
             "get" => {

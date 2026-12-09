@@ -6,8 +6,10 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'account.dart';
 import 'auth.dart';
 import 'core.dart';
+import 'profile.dart';
 import 'settings.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, this.firstRun = false});
@@ -29,20 +31,24 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: h,
       builder: (context, _) => LayoutBuilder(builder: (context, c) {
         final wide = c.maxWidth >= 840;
         final list = ChatList(h: h, wide: wide);
-        if (!wide) return Scaffold(body: SafeArea(child: list));
+        if (!wide) return Scaffold(body: Stack(children: [const HushBackdrop(), SafeArea(child: list)]));
         return Scaffold(
-          body: SafeArea(
-            child: Row(children: [
-              SizedBox(width: 340, child: list),
-              VerticalDivider(width: 1, color: Theme.of(context).colorScheme.outlineVariant),
-              Expanded(child: ChatView(h: h, wide: true)),
-            ]),
-          ),
+          body: Stack(children: [
+            const HushBackdrop(),
+            SafeArea(
+              child: Row(children: [
+                SizedBox(width: 340, child: list),
+                VerticalDivider(width: 1, color: cs.outlineVariant),
+                Expanded(child: ChatView(h: h, wide: true)),
+              ]),
+            ),
+          ]),
         );
       }),
     );
@@ -56,11 +62,6 @@ class ChatList extends StatelessWidget {
   final Hush h;
   final bool wide;
 
-  void _open(BuildContext context, Chat c) {
-    h.select(c.i);
-    if (!wide) Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(h: h)));
-  }
-
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -68,19 +69,28 @@ class ChatList extends StatelessWidget {
       final items = h.chats.where((c) => c.kind == kind).toList();
       if (items.isEmpty) return const SizedBox.shrink();
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(20, 14, 20, 4), child: Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1.2))),
+        Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 4), child: Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1.2))),
         for (final c in items) _tile(context, c),
       ]);
     }
 
     return Column(children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+        padding: const EdgeInsets.fromLTRB(14, 10, 6, 4),
         child: Row(children: [
-          ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/logo.png', width: 36, height: 36)),
+          InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => showProfile(context, h),
+            child: ProfAvatar(name: h.me.name.isEmpty ? 'Me' : h.me.name, prof: h.me, size: 40),
+          ),
           const SizedBox(width: 12),
           Expanded(child: Text('Hush', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1))),
-          IconButton.filledTonal(tooltip: 'New', icon: const Icon(Icons.add), onPressed: () => showActions(context, h)),
+          IconButton(
+            tooltip: Account.lockEnabled ? 'Lock' : 'Set up app lock',
+            icon: Icon(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined),
+            onPressed: () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
+          ),
+          IconButton.filledTonal(tooltip: 'New', icon: const Icon(Icons.add), onPressed: () => showActions(context, h, wide: wide)),
           IconButton(tooltip: 'Settings', icon: const Icon(Icons.tune), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
         ]),
       ),
@@ -89,7 +99,7 @@ class ChatList extends StatelessWidget {
         child: Align(alignment: Alignment.centerLeft, child: Text(h.header, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant), maxLines: 1, overflow: TextOverflow.ellipsis)),
       ),
       Expanded(
-        child: ListView(padding: const EdgeInsets.only(bottom: 16), children: [
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           for (final c in h.chats.where((c) => c.isHome)) _tile(context, c),
           section('Direct messages', 'dm'),
           section('Groups', 'group'),
@@ -102,28 +112,41 @@ class ChatList extends StatelessWidget {
   Widget _tile(BuildContext context, Chat c) {
     final cs = Theme.of(context).colorScheme;
     final sel = wide && h.cur == c.i;
-    final col = c.isHome ? cs.primary : nickColor(c.name, cs);
+    final contact = c.kind == 'dm' ? h.contactByPk(c.pk) : null;
+    final prof = contact?.prof;
+    final col = c.isHome ? cs.primary : (prof?.accent ?? nickColor(c.name, cs));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      child: ListTile(
-        selected: sel,
-        selectedTileColor: cs.secondaryContainer,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        onTap: () => _open(context, c),
-        leading: Stack(clipBehavior: Clip.none, children: [
-          CircleAvatar(
-            backgroundColor: col.withOpacity(0.18),
-            foregroundColor: col,
-            child: c.isHome ? const Icon(Icons.wb_sunny_outlined) : (c.kind == 'chan' ? const Icon(Icons.tag) : (c.kind == 'group' ? const Icon(Icons.groups_2_outlined) : Text(c.name.isEmpty ? '?' : c.name[0].toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w700)))),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), boxShadow: sel ? glow(cs.primary, blur: 18, a: .16) : null),
+        child: ListTile(
+          selected: sel,
+          selectedTileColor: cs.secondaryContainer,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          onTap: () => openChat(context, h, c.i, wide: wide),
+          leading: ProfAvatar(
+            name: c.name,
+            prof: prof,
+            size: 44,
+            online: c.kind == 'dm' ? c.online : null,
+            icon: c.isHome ? Icons.wb_sunny_outlined : (c.kind == 'chan' ? Icons.tag : (c.kind == 'group' ? Icons.groups_2_outlined : null)),
           ),
-          if (c.kind == 'dm') Positioned(right: -1, bottom: -1, child: Container(width: 12, height: 12, decoration: BoxDecoration(color: c.online ? Colors.greenAccent.shade400 : cs.outline, shape: BoxShape.circle, border: Border.all(color: cs.surface, width: 2)))),
-        ]),
-        title: Text(c.isHome ? 'Hush' : c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: c.unread > 0 ? FontWeight.w700 : FontWeight.w500)),
-        subtitle: c.last.isEmpty ? null : Text(c.last, maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: c.unread > 0 ? Badge(label: Text('${c.unread > 99 ? '99+' : c.unread}')) : null,
+          title: c.kind == 'dm' && prof != null && (prof.fx != 0 || prof.font != 0 || prof.color != 0)
+              ? FxText(c.name, prof: prof, fallbackColor: col, style: TextStyle(fontWeight: c.unread > 0 ? FontWeight.w700 : FontWeight.w500, fontSize: 16))
+              : Text(c.isHome ? 'Hush' : c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: c.unread > 0 ? FontWeight.w700 : FontWeight.w500)),
+          subtitle: c.last.isEmpty ? null : Text(c.last, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: c.unread > 0 ? Badge(label: Text('${c.unread > 99 ? '99+' : c.unread}')) : null,
+        ),
       ),
     );
   }
+}
+
+/// Select a chat and, on a phone, slide it open.
+void openChat(BuildContext context, Hush h, int i, {required bool wide}) {
+  h.select(i);
+  if (!wide) Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(h: h)));
 }
 
 // ------------------------------------------------------------------ chat
@@ -132,7 +155,7 @@ class ChatPage extends StatelessWidget {
   const ChatPage({super.key, required this.h});
   final Hush h;
   @override
-  Widget build(BuildContext context) => Scaffold(body: SafeArea(child: ChatView(h: h, wide: false)));
+  Widget build(BuildContext context) => Scaffold(body: Stack(children: [const HushBackdrop(), SafeArea(child: ChatView(h: h, wide: false))]));
 }
 
 class ChatView extends StatefulWidget {
@@ -188,24 +211,48 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
+  static const _ttls = [(0, 'Keep forever'), (3600, '1 hour'), (86400, '1 day'), (604800, '7 days'), (2592000, '30 days')];
+
   Widget _bar(BuildContext context, Chat chat, ColorScheme cs) {
+    final contact = chat.kind == 'dm' ? h.contactByPk(chat.pk) : null;
     final sub = chat.kind == 'dm' ? (chat.online ? 'online · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : 'end-to-end encrypted');
+    final subtitle = chat.ttl > 0 ? '$sub · disappearing' : sub;
     return Material(
-      color: cs.surfaceContainer,
+      color: cs.surfaceContainer.withOpacity(.92),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
         child: Row(children: [
           if (!widget.wide) IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.of(context).maybePop()),
           if (widget.wide) const SizedBox(width: 12),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(chat.isHome ? 'Hush' : chat.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-              Text(sub, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-            ]),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: contact == null ? null : () => showProfile(context, h, contact: contact, online: chat.online),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+                child: Row(children: [
+                  ProfAvatar(name: chat.name, prof: contact?.prof, size: 38, online: chat.kind == 'dm' ? chat.online : null, icon: chat.isHome ? Icons.wb_sunny_outlined : (chat.kind == 'chan' ? Icons.tag : (chat.kind == 'group' ? Icons.groups_2_outlined : null))),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      FxText(chat.isHome ? 'Hush' : chat.name, prof: contact?.prof, animate: true, fallbackColor: cs.onSurface, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                      Text(subtitle, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
           ),
           if (chat.kind == 'dm' && !chat.online) TextButton(onPressed: () => h.submit('/dm ${chat.name}'), child: const Text('Connect')),
           if (chat.kind == 'group') IconButton(tooltip: 'Invite', icon: const Icon(Icons.person_add_alt_1_outlined), onPressed: () => _invite(context)),
           if (chat.kind == 'chan') IconButton(tooltip: 'Show passcode', icon: const Icon(Icons.vpn_key_outlined), onPressed: () => h.submit('/passcode')),
+          if (!chat.isHome)
+            PopupMenuButton<int>(
+              tooltip: 'Disappearing messages',
+              icon: Icon(chat.ttl > 0 ? Icons.timer : Icons.timer_outlined, color: chat.ttl > 0 ? cs.primary : null),
+              onSelected: (s) => h.setTtl(chat.i, s),
+              itemBuilder: (_) => [for (final t in _ttls) CheckedPopupMenuItem(value: t.$1, checked: chat.ttl == t.$1, child: Text(t.$2))],
+            ),
           IconButton(tooltip: 'My invite', icon: const Icon(Icons.qr_code_2), onPressed: () => showInvite(context, h)),
         ]),
       ),
@@ -232,7 +279,9 @@ class _ChatViewState extends State<ChatView> {
             final m = ls[idx];
             final prev = idx > 0 ? ls[idx - 1] : null;
             final grouped = prev != null && !prev.sys && !m.sys && prev.who == m.who && m.ts - prev.ts < 120;
-            return m.sys ? _sys(context, m, cs) : _bubble(context, m, grouped, cs);
+            final w = m.sys ? _sys(context, m, cs) : _bubble(context, m, grouped, cs, chat);
+            // only the newest message animates in; older ones are drawn plainly while scrolling
+            return i == 0 ? Reveal(key: ValueKey('${m.ts}${m.who}${m.text.length}$idx'), dy: 10, child: w) : w;
           },
         ),
       ),
@@ -242,19 +291,22 @@ class _ChatViewState extends State<ChatView> {
   Widget _welcome(BuildContext context, ColorScheme cs) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Start talking', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Text('Exchange invites with a friend, add each other, then open a chat. Nothing passes through a server.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
-            const SizedBox(height: 14),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => showInvite(context, h), icon: const Icon(Icons.qr_code_2), label: const Text('My invite')),
-              FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => showActions(context, h), icon: const Icon(Icons.add), label: const Text('New chat')),
+      child: Reveal(
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Start talking', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Text('Exchange invites with a friend, add each other, then open a chat. Nothing passes through a server.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+              const SizedBox(height: 14),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => showInvite(context, h), icon: const Icon(Icons.qr_code_2), label: const Text('My invite')),
+                FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => showActions(context, h, wide: widget.wide), icon: const Icon(Icons.add), label: const Text('New chat')),
+                FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileEditor(h: h))), icon: const Icon(Icons.brush_outlined), label: const Text('Make it yours')),
+              ]),
             ]),
-          ]),
+          ),
         ),
       ),
     );
@@ -284,24 +336,33 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _bubble(BuildContext context, Line m, bool grouped, ColorScheme cs) {
+  Widget _bubble(BuildContext context, Line m, bool grouped, ColorScheme cs, Chat chat) {
     final me = m.who == 'you';
-    final nick = me ? cs.primary : nickColor(m.who, cs);
+    final contact = me ? null : h.contactByName(m.who);
+    final prof = me ? h.me : contact?.prof;
+    final nick = me ? cs.primary : (prof?.accent ?? nickColor(m.who, cs));
     final r = const Radius.circular(18), s = const Radius.circular(5);
+    final bubble = Container(
+      constraints: const BoxConstraints(maxWidth: 520),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      decoration: BoxDecoration(
+        color: me ? cs.primaryContainer : cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!me && !grouped) FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+        SelectableText(m.text, style: TextStyle(color: me ? cs.onPrimaryContainer : cs.onSurface, height: 1.3)),
+        Align(alignment: Alignment.centerRight, child: Text(_time(m.ts), style: TextStyle(fontSize: 10, color: (me ? cs.onPrimaryContainer : cs.onSurfaceVariant).withOpacity(0.7)))),
+      ]),
+    );
+    final showAv = !me && chat.kind != 'dm';
     return Align(
       alignment: me ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: EdgeInsets.only(top: grouped ? 2 : 10, left: me ? 48 : 0, right: me ? 0 : 48),
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-        constraints: const BoxConstraints(maxWidth: 560),
-        decoration: BoxDecoration(
-          color: me ? cs.primaryContainer : cs.surfaceContainerHigh,
-          borderRadius: BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (!me && !grouped) Text(m.who, style: TextStyle(color: nick, fontWeight: FontWeight.w700, fontSize: 13)),
-          SelectableText(m.text, style: TextStyle(color: me ? cs.onPrimaryContainer : cs.onSurface, height: 1.3)),
-          Align(alignment: Alignment.centerRight, child: Text(_time(m.ts), style: TextStyle(fontSize: 10, color: (me ? cs.onPrimaryContainer : cs.onSurfaceVariant).withOpacity(0.7)))),
+      child: Padding(
+        padding: EdgeInsets.only(top: grouped ? 2 : 10, left: me ? 48 : 0, right: me ? 0 : 48),
+        child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          if (showAv) Padding(padding: const EdgeInsets.only(right: 8), child: grouped ? const SizedBox(width: 28) : ProfAvatar(name: m.who, prof: prof, size: 28)),
+          Flexible(child: bubble),
         ]),
       ),
     );
@@ -328,12 +389,23 @@ class _ChatViewState extends State<ChatView> {
               minLines: 1,
               maxLines: 5,
               textInputAction: TextInputAction.newline,
+              textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(hintText: 'Message ${chat.name}', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
             ),
           ),
         ),
         const SizedBox(width: 8),
-        IconButton.filled(tooltip: 'Send', onPressed: _send, icon: const Icon(Icons.send_rounded)),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _ctl,
+          builder: (_, v, __) {
+            final on = v.text.trim().isNotEmpty;
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: on ? glow(cs.primary, blur: 18, a: .45) : null),
+              child: AnimatedScale(scale: on ? 1 : .92, duration: const Duration(milliseconds: 180), child: IconButton.filled(tooltip: 'Send', onPressed: on ? _send : null, icon: const Icon(Icons.send_rounded))),
+            );
+          },
+        ),
       ]),
     );
   }
@@ -341,7 +413,8 @@ class _ChatViewState extends State<ChatView> {
 
 // ------------------------------------------------------------------ dialogs
 
-Future<List<String>?> askFields(BuildContext context, String title, List<String> labels, {String ok = 'OK', String? note}) {
+/// [paste]: index of a field that gets a paste button.
+Future<List<String>?> askFields(BuildContext context, String title, List<String> labels, {String ok = 'OK', String? note, int? paste, bool obscure = false}) {
   final ctls = [for (final _ in labels) TextEditingController()];
   return showDialog<List<String>>(
     context: context,
@@ -353,7 +426,27 @@ Future<List<String>?> askFields(BuildContext context, String title, List<String>
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (note != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(note, style: Theme.of(ctx).textTheme.bodySmall)),
             for (var i = 0; i < labels.length; i++)
-              Padding(padding: const EdgeInsets.only(top: 8), child: TextField(controller: ctls[i], autofocus: i == 0, decoration: InputDecoration(labelText: labels[i]))),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextField(
+                  controller: ctls[i],
+                  autofocus: i == 0,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: labels[i],
+                    suffixIcon: paste == i
+                        ? IconButton(
+                            tooltip: 'Paste',
+                            icon: const Icon(Icons.content_paste),
+                            onPressed: () async {
+                              final d = await Clipboard.getData(Clipboard.kTextPlain);
+                              if (d?.text != null) ctls[i].text = d!.text!.trim();
+                            },
+                          )
+                        : null,
+                  ),
+                ),
+              ),
           ]),
         ),
       ),
@@ -374,13 +467,20 @@ Future<String?> pickContact(BuildContext context, Hush h) {
     context: context,
     builder: (ctx) => SafeArea(
       child: ListView(shrinkWrap: true, children: [
-        for (final c in h.contacts) ListTile(leading: const Icon(Icons.person_outline), title: Text(c.name), subtitle: Text(c.fp), onTap: () => Navigator.pop(ctx, c.name)),
+        for (final c in h.contacts) ListTile(leading: ProfAvatar(name: c.name, prof: c.prof, size: 40), title: Text(c.name), subtitle: Text(c.fp), onTap: () => Navigator.pop(ctx, c.name)),
       ]),
     ),
   );
 }
 
-void showActions(BuildContext context, Hush h) {
+final _inviteRe = RegExp(r'^[0-9a-fA-F]{64}(@\S+)?$');
+
+void showActions(BuildContext context, Hush h, {required bool wide}) {
+  void snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+  void open() {
+    if (!wide) Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(h: h)));
+  }
+
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -397,27 +497,39 @@ void showActions(BuildContext context, Hush h) {
       return SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           item(Icons.person_add_alt, 'Add contact', 'Paste a friend\'s invite', () async {
-            final r = await askFields(context, 'Add contact', ['Name', 'Invite (id@address)'], ok: 'Add', note: 'Verify their fingerprint by voice or in person after adding.');
-            if (r != null && r[0].isNotEmpty && r[1].isNotEmpty) {
-              h.submit('/add ${r[0]} ${r[1]}');
-              h.submit('/dm ${r[0]}');
-            }
+            final r = await askFields(context, 'Add contact', ['Name', 'Invite (id@address)'], ok: 'Add', paste: 1, note: 'Verify their fingerprint by voice or in person after adding.');
+            if (r == null || r[0].isEmpty || r[1].isEmpty) return;
+            final name = r[0].replaceAll(RegExp(r'\s+'), '_');
+            if (!RegExp(r'^[A-Za-z0-9_-]{1,24}$').hasMatch(name)) return snack('Names use letters, digits, - and _ (max 24).');
+            if (!_inviteRe.hasMatch(r[1])) return snack('That does not look like an invite (id@address).');
+            h.submit('/add $name ${r[1]}');
+            h.submit('/dm $name');
+            open();
           }),
           item(Icons.chat_bubble_outline, 'Direct message', 'Open a chat with a contact', () async {
             final n = await pickContact(context, h);
-            if (n != null) h.submit('/dm $n');
+            if (n != null) {
+              h.submit('/dm $n');
+              open();
+            }
           }),
           item(Icons.groups_2_outlined, 'New group', 'Mesh (no middleman) or star (one hub)', () async {
             final r = await askFields(context, 'New group', ['Group name', 'Type "star" for hub mode (blank = mesh)'], ok: 'Create');
-            if (r != null && r[0].isNotEmpty) h.submit('/group new ${r[0].replaceAll(' ', '_')}${r[1].toLowerCase() == 'star' ? ' star' : ''}');
+            if (r != null && r[0].isNotEmpty) {
+              h.submit('/group new ${r[0].replaceAll(' ', '_')}${r[1].toLowerCase() == 'star' ? ' star' : ''}');
+              open();
+            }
           }),
           item(Icons.dns_outlined, 'Add server', 'Connect to your own blind relay', () async {
-            final r = await askFields(context, 'Add server', ['Name', 'Invite (relayID@host:7447)'], ok: 'Add');
+            final r = await askFields(context, 'Add server', ['Name', 'Invite (relayID@host:7447)'], ok: 'Add', paste: 1);
             if (r != null && r[0].isNotEmpty && r[1].isNotEmpty) h.submit('/server add ${r[0]} ${r[1]}');
           }),
           item(Icons.tag, 'Join channel', 'Leave passcode blank to create one', () async {
             final r = await askFields(context, 'Join channel', ['Server name', 'Channel', 'Passcode (optional)'], ok: 'Join');
-            if (r != null && r[0].isNotEmpty && r[1].isNotEmpty) h.submit('/join ${r[0]} ${r[1]} ${r[2]}'.trim());
+            if (r != null && r[0].isNotEmpty && r[1].isNotEmpty) {
+              h.submit('/join ${r[0]} ${r[1]} ${r[2]}'.trim());
+              open();
+            }
           }),
         ]),
       );
@@ -436,7 +548,7 @@ void showInvite(BuildContext context, Hush h) {
         width: 360,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (ready) Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)), child: QrImageView(data: h.invite, size: 200)),
+            if (ready) Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), boxShadow: glow(cs.primary, blur: 26, a: .25)), child: QrImageView(data: h.invite, size: 200)),
             const SizedBox(height: 12),
             SelectableText(h.invite, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
             const SizedBox(height: 10),

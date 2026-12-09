@@ -1,4 +1,7 @@
 use crate::crypto::{kdf, rand_bytes};
+use crate::proto::Profile;
+use blake2::{Blake2s256, Digest};
+use std::collections::HashMap;
 use crate::util::{hex, unhex32, write_private};
 use anyhow::{anyhow, bail, Result};
 use chacha20poly1305::aead::{Aead, KeyInit};
@@ -80,6 +83,14 @@ pub struct Vault {
     pub servers: Vec<Server>,
     pub groups: Vec<GroupRec>,
     pub chans: Vec<ChanRec>,
+    #[serde(default)]
+    pub profile: Profile,
+    /// Contacts' profiles, by public key (hex).
+    #[serde(default)]
+    pub profiles: HashMap<String, Profile>,
+    /// Disappearing-message timer per chat (seconds, absent = keep).
+    #[serde(default)]
+    pub ttl: HashMap<String, u32>,
 }
 
 impl Vault {
@@ -128,6 +139,30 @@ impl Store {
             s.save(&v)?;
             Ok((s, v))
         }
+    }
+
+    fn sub(&self, label: &str) -> Zeroizing<[u8; 32]> {
+        let mut h = Blake2s256::new();
+        h.update(b"hush-sub-v1");
+        h.update(label.as_bytes());
+        h.update(&self.key[..]);
+        Zeroizing::new(h.finalize().into())
+    }
+
+    /// Where side files (history, media) live: next to the vault.
+    pub fn aux_path(&self, name: &str) -> PathBuf {
+        self.path.with_file_name(name)
+    }
+
+    /// Encrypt a side file under a key derived from the vault key.
+    pub fn seal_aux(&self, label: &str, pt: &[u8]) -> Result<Vec<u8>> {
+        let k = self.sub(label.split(':').next().unwrap_or(label));
+        crate::crypto::seal(&k, label.as_bytes(), pt)
+    }
+
+    pub fn open_aux(&self, label: &str, blob: &[u8]) -> Result<Vec<u8>> {
+        let k = self.sub(label.split(':').next().unwrap_or(label));
+        crate::crypto::open(&k, label.as_bytes(), blob)
     }
 
     pub fn save(&self, v: &Vault) -> Result<()> {

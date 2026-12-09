@@ -6,7 +6,7 @@ use hush::app::{App, Local};
 use hush::crypto::{kdf, open, rand_bytes, seal};
 use hush::ident::Store;
 use hush::net::{self, Allow, Ev, Net};
-use hush::util::{hex, unhex, write_private};
+use hush::util::{hex, now, unhex, write_private};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::ffi::{c_char, CStr, CString};
@@ -148,6 +148,7 @@ fn open_core(home: String, pass: String, port: u16, tor: i32, lan: bool, addr: S
                 Some(l) = loc_rx.recv() => { a2.lock().await.on_local(l).await; }
                 _ = tick.tick() => {
                     n += 1;
+                    if n % 5 == 0 && a2.lock().await.flush() { VER.fetch_add(1, Ordering::Relaxed); }
                     if n % 20 == 1 { a2.lock().await.on_tick().await; } else { continue; }
                 }
             }
@@ -164,6 +165,8 @@ fn open_core(home: String, pass: String, port: u16, tor: i32, lan: bool, addr: S
 fn close_core() {
     let old = CORE.lock().ok().and_then(|mut g| g.take());
     if let Some(c) = old {
+        // save chat history before the engine goes away
+        c.rt.block_on(async { c.app.lock().await.flush() });
         if let Ok(c) = Arc::try_unwrap(c) {
             c.rt.shutdown_background();
         }
@@ -206,6 +209,68 @@ pub extern "C" fn hush_select(i: u32) {
     }
 }
 
+/// Decrypted profile picture / banner / effect (base64), only for known profiles.
+#[no_mangle]
+pub extern "C" fn hush_media(hash: *const c_char) -> *mut c_char {
+    let h = arg(hash);
+    let found = core().and_then(|c| c.rt.block_on(async { c.app.lock().await.media_b64(&h) }));
+    ret(match found {
+        Some(b) => json!({"ok": true, "b64": b}).to_string(),
+        None => json!({"ok": false}).to_string(),
+    })
+}
+
+// ------------------------------------------------------------ app lock
+
+const MAX_LOCK_TRIES: u64 = 10;
+
+/// Set the app-lock password (a screen lock for the running session; the vault key is not derived from it).
+#[no_mangle]
+pub extern "C" fn hush_lock_set(home: *const c_char, pw: *const c_char) -> *mut c_char {
+    reply((|| {
+        let (dir, pw) = (PathBuf::from(arg(home)), arg(pw));
+        if pw.chars().count() < 6 {
+            bail!("lock password must be at least 6 characters");
+        }
+        let salt: [u8; 16] = rand_bytes();
+        let k = kdf(pw.as_bytes(), &salt)?;
+        let j = json!({"salt": hex(&salt), "check": hex(&Blake2s256::digest(&k[..])), "fails": 0, "until": 0});
+        write_private(&dir.join("lock.json"), j.to_string().as_bytes())?;
+        Ok(json!({"ok": true}))
+    })())
+}
+
+/// Check the lock password. Wrong guesses are slowed down; after 10 the app asks for a full sign-in.
+#[no_mangle]
+pub extern "C" fn hush_lock_check(home: *const c_char, pw: *const c_char) -> *mut c_char {
+    reply(lock_check(PathBuf::from(arg(home)), arg(pw)))
+}
+
+fn lock_check(dir: PathBuf, pw: String) -> Result<Value> {
+    let p = dir.join("lock.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&p).map_err(|_| anyhow!("app lock is not set up"))?)?;
+    let (t, until) = (now(), v["until"].as_u64().unwrap_or(0));
+    if t < until {
+        bail!("too many tries, wait {} s", until - t);
+    }
+    let salt = unhex(v["salt"].as_str().unwrap_or(""))?;
+    let k = kdf(pw.as_bytes(), &salt)?;
+    if hex(&Blake2s256::digest(&k[..])) == v["check"].as_str().unwrap_or("x") {
+        v["fails"] = json!(0);
+        v["until"] = json!(0);
+        write_private(&p, v.to_string().as_bytes())?;
+        return Ok(json!({"ok": true}));
+    }
+    let fails = v["fails"].as_u64().unwrap_or(0) + 1;
+    v["fails"] = json!(fails);
+    v["until"] = json!(t + (1u64 << fails.min(8)).min(300));
+    write_private(&p, v.to_string().as_bytes())?;
+    if fails >= MAX_LOCK_TRIES {
+        return Ok(json!({"ok": false, "error": "too many wrong passwords", "wipe": true}));
+    }
+    bail!("wrong password")
+}
+
 // ------------------------------------------------------------ PIN + duress
 
 /// Wrap the vault passphrase under a PIN. The PIN dies after 10 wrong tries.
@@ -214,8 +279,8 @@ pub extern "C" fn hush_pin_set(home: *const c_char, pin: *const c_char, pass: *c
     reply((|| {
         let dir = PathBuf::from(arg(home));
         let (pin, pass) = (arg(pin), arg(pass));
-        if pin.chars().count() < 4 {
-            bail!("PIN must be at least 4 characters");
+        if pin.chars().count() < 6 {
+            bail!("PIN must be at least 6 characters");
         }
         let salt: [u8; 16] = rand_bytes();
         let key = kdf(pin.as_bytes(), &salt)?;
@@ -232,8 +297,8 @@ pub extern "C" fn hush_duress_set(home: *const c_char, code: *const c_char) -> *
     reply((|| {
         let dir = PathBuf::from(arg(home));
         let code = arg(code);
-        if code.chars().count() < 4 {
-            bail!("code must be at least 4 characters");
+        if code.chars().count() < 6 {
+            bail!("code must be at least 6 characters");
         }
         let salt: [u8; 16] = rand_bytes();
         let k = kdf(code.as_bytes(), &salt)?;

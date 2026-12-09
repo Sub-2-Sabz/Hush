@@ -144,6 +144,7 @@ async fn main() -> Result<()> {
 
     let mut term = ratatui::init();
     let res = run(&mut term, &mut app, &mut ui_rx, &mut net_rx, &mut loc_rx).await;
+    app.flush();
     ratatui::restore();
     res
 }
@@ -176,6 +177,7 @@ async fn run(
             Some(l) = loc_rx.recv() => { app.on_local(l).await; dirty = true; }
             _ = tick.tick() => {
                 n += 1;
+                if n % 50 == 0 { app.flush(); }
                 if n % 200 == 0 { app.on_tick().await; dirty = true; }
             }
             else => return Ok(()),

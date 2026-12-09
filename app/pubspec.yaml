@@ -1,7 +1,7 @@
 name: hush
 description: Hush — serverless end-to-end encrypted messenger.
 publish_to: none
-version: 0.2.0+1
+version: 0.3.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -17,6 +17,10 @@ dependencies:
   local_auth: ^2.3.0
   file_picker: ^13.0.0
   qr_flutter: ^4.1.0
+  flutter_foreground_task: ^11.0.3
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
 
 dev_dependencies:
   flutter_test:
@@ -29,6 +33,24 @@ flutter:
   assets:
     - assets/logo.png
     - assets/sun.png
+  fonts:
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-Regular.ttf
+        - asset: assets/fonts/Poppins-Bold.ttf
+          weight: 700
+    - family: Lora
+      fonts:
+        - asset: assets/fonts/Lora.ttf
+    - family: Anton
+      fonts:
+        - asset: assets/fonts/Anton-Regular.ttf
+    - family: AnonymousPro
+      fonts:
+        - asset: assets/fonts/AnonymousPro-Regular.ttf
+    - family: ComicRelief
+      fonts:
+        - asset: assets/fonts/ComicRelief-Regular.ttf
 
 flutter_launcher_icons:
   image_path: assets/logo.png

@@ -20,6 +20,8 @@ done
 # Android: internet + biometrics, FragmentActivity for local_auth, and extract native libs (libarti.so must be executable on disk)
 M=android/app/src/main/AndroidManifest.xml
 grep -q 'android.permission.INTERNET' $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application android:extractNativeLibs="true"|' $M
+grep -q FOREGROUND_SERVICE_REMOTE_MESSAGING $M || sed -i 's|<application|<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n    <application|' $M
+grep -q ForegroundService $M || sed -i 's|</application>|    <service android:name="com.pravera.flutter_foreground_task.service.ForegroundService" android:foregroundServiceType="remoteMessaging" android:exported="false"/>\n    </application>|' $M
 for f in $(find android/app/src/main -name MainActivity.kt); do sed -i 's/FlutterActivity/FlutterFragmentActivity/g' $f; done
 G=$(ls android/app/build.gradle.kts android/app/build.gradle 2>/dev/null | head -1)
 if [ "${G##*.}" = "kts" ]; then

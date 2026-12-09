@@ -2,6 +2,16 @@
 
 Serverless end-to-end encrypted TUI chat in Rust. Direct chats, group chats (mesh or star), EFSSS file sharing, and an optional blind relay for Discord-style channels. Runs on Linux, Windows and Android (Termux).
 
+## What's new in 0.3 (Flutter app)
+
+- **Profiles**: display name, bio, animated or still picture and banner, a looping video effect (MP4), accent colour, font and name effect. Shared only with your contacts, sent peer to peer, hash-checked, size-capped, and stored encrypted. Photo location/camera data is stripped before sending.
+- **Chat history** is saved encrypted on your device. Each chat can auto-delete after 1 hour / 1 day / 7 days / 30 days.
+- **App lock**: lock Hush with its own password when you leave it. It stays connected while locked.
+- **Stays connected** on Android through a small notification (foreground service); contacts are re-dialled automatically.
+- Fixes: PIN and duress code are now bound to a secret in the device's secure storage (an offline copy of the vault folder can no longer brute-force a short PIN); biometrics/PIN cannot be changed from inside the decoy vault; relay messages keep their real send time and no longer duplicate; opening a new chat on a phone now shows it.
+
+Linux note: video effects use libmpv, so install it to run the build (`sudo apt install libmpv2`, or `libmpv-dev` to build).
+
 ## Build
 
 Termux: `pkg install rust tor` then `cargo build --release`

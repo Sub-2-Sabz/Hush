@@ -23,4 +23,4 @@ iOS cannot run a bundled Tor process, so iOS has no built-in Tor.
 - Not compiled or run by the author (no Flutter/network in the build sandbox). Expect small fixes on first build; send errors back.
 - "Passkey" here means device biometrics/PIN gating a hardware-backed key store, not WebAuthn (no server to verify against).
 - Email is only mixed into your key. No account exists anywhere; a forgotten password cannot be recovered.
-- Stage 2: profiles, animated banner/avatar, video effects, custom colour/font/font effects (peer-to-peer, size-capped).
+- Stage 2 (profiles, banners, video effects, fonts) and app lock are in 0.3. Not yet compiled by the author: expect to fix small things on first build and send the errors back.

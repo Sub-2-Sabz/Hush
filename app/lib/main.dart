@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'account.dart';
 import 'auth.dart';
 import 'home.dart';
+import 'lock.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   await Account.init();
   runApp(const HushApp());
 }
@@ -23,7 +27,9 @@ class HushApp extends StatelessWidget {
       builder: (_, t, __) => MaterialApp(
         title: 'Hush',
         debugShowCheckedModeBanner: false,
+        navigatorKey: navKey,
         theme: t.build(),
+        builder: (_, child) => AppShell(navKey: navKey, child: child ?? const SizedBox()),
         home: const Splash(),
       ),
     );
@@ -62,19 +68,22 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Center(
-        child: FadeTransition(
-          opacity: CurvedAnimation(parent: _c, curve: Curves.easeOut),
-          child: ScaleTransition(
-            scale: Tween(begin: 0.85, end: 1.0).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutBack)),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ClipRRect(borderRadius: BorderRadius.circular(28), child: Image.asset('assets/logo.png', width: 112, height: 112)),
-              const SizedBox(height: 20),
-              Text('Hush', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.primary, letterSpacing: 2)),
-            ]),
+      body: Stack(children: [
+        const HushBackdrop(),
+        Center(
+          child: FadeTransition(
+            opacity: CurvedAnimation(parent: _c, curve: Curves.easeOut),
+            child: ScaleTransition(
+              scale: Tween(begin: 0.85, end: 1.0).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutBack)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const GlowLogo(size: 112),
+                const SizedBox(height: 22),
+                Text('Hush', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.primary, letterSpacing: 3)),
+              ]),
+            ),
           ),
         ),
-      ),
+      ]),
     );
   }
 }

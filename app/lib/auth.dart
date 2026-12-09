@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'account.dart';
 import 'core.dart';
 import 'home.dart';
+import 'widgets.dart';
 
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
@@ -86,7 +87,7 @@ class _AuthPageState extends State<AuthPage> {
     final code = _pin.text;
     if (code.isEmpty) return;
     await _run(() async {
-      final r = await Native.pinUnlock(Account.home, code);
+      final r = await Account.pinUnlock(code);
       if (r['ok'] != true) return r['error'].toString();
       return Account.start(r['home'] as String? ?? Account.home, r['pass'] as String);
     });
@@ -124,22 +125,16 @@ class _AuthPageState extends State<AuthPage> {
     final tt = Theme.of(context).textTheme;
     final pinMode = !_signup && Account.hasPin && !_usePw;
     return Scaffold(
-      body: SafeArea(
+      body: Stack(children: [
+       const HushBackdrop(),
+       SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Center(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(26),
-                      boxShadow: [BoxShadow(color: cs.primary.withOpacity(0.25), blurRadius: 40, spreadRadius: 2)],
-                    ),
-                    child: ClipRRect(borderRadius: BorderRadius.circular(26), child: Image.asset('assets/logo.png', width: 88, height: 88)),
-                  ),
-                ),
+                const Center(child: GlowLogo(size: 92)),
                 const SizedBox(height: 20),
                 Text(_signup ? 'Create your Hush' : 'Welcome back', textAlign: TextAlign.center, style: tt.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
@@ -209,6 +204,7 @@ class _AuthPageState extends State<AuthPage> {
           ),
         ),
       ),
+     ]),
     );
   }
 

@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Color;
 
 DynamicLibrary _lib() {
   if (Platform.isAndroid || Platform.isLinux) return DynamicLibrary.open('libhush_core.so');
@@ -28,6 +30,9 @@ class _N {
   static final pinSet = l.lookupFunction<_P Function(_P, _P, _P), _P Function(_P, _P, _P)>('hush_pin_set');
   static final duressSet = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_duress_set');
   static final pinUnlock = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_pin_unlock');
+  static final media = l.lookupFunction<_P Function(_P), _P Function(_P)>('hush_media');
+  static final lockSet = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_lock_set');
+  static final lockCheck = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_lock_check');
 }
 
 /// Call a C function that takes strings, return its decoded JSON, free memory.
@@ -63,7 +68,26 @@ Map<String, dynamic> _open(List<Object> a) {
   }
 }
 
+Uint8List? _media(String hash) {
+  final a = hash.toNativeUtf8();
+  try {
+    final r = _N.media(a);
+    final s = r.toDartString();
+    _N.free(r);
+    final m = jsonDecode(s) as Map<String, dynamic>;
+    return m['ok'] == true ? base64Decode(m['b64'] as String) : null;
+  } finally {
+    malloc.free(a);
+  }
+}
+
 class Native {
+  /// Decrypted profile picture / banner / effect by hash (off the UI isolate).
+  static Future<Uint8List?> media(String hash) => Isolate.run(() => _media(hash));
+  static Future<Map<String, dynamic>> lockSet(String home, String pw) =>
+      Isolate.run(() => _json((p) => _N.lockSet(p[0], p[1]), [home, pw]));
+  static Future<Map<String, dynamic>> lockCheck(String home, String pw) =>
+      Isolate.run(() => _json((p) => _N.lockCheck(p[0], p[1]), [home, pw]));
   /// Heavy (Argon2id) calls run off the UI isolate.
   static Future<Map<String, dynamic>> derive(String email, String pw, String keyfile) =>
       Isolate.run(() => _derive([email, pw, keyfile]));
@@ -90,11 +114,33 @@ class Native {
 
 // ------------------------------------------------------------------ models
 
+/// A person's profile card as the engine reports it (media are hashes).
+class Prof {
+  const Prof({this.name = '', this.bio = '', this.color = 0, this.font = 0, this.fx = 0, this.av, this.bn, this.ef});
+  final String name, bio;
+  final int color, font, fx;
+  final String? av, bn, ef;
+  Color? get accent => color == 0 ? null : Color(color);
+  factory Prof.fromJson(dynamic j) {
+    if (j is! Map) return const Prof();
+    return Prof(
+      name: j['name'] as String? ?? '',
+      bio: j['bio'] as String? ?? '',
+      color: (j['color'] as num?)?.toInt() ?? 0,
+      font: (j['font'] as num?)?.toInt() ?? 0,
+      fx: (j['fx'] as num?)?.toInt() ?? 0,
+      av: j['av'] as String?,
+      bn: j['bn'] as String?,
+      ef: j['ef'] as String?,
+    );
+  }
+}
+
 class Chat {
-  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last);
+  Chat(this.i, this.title, this.kind, this.unread, this.online, this.last, this.pk, this.ttl);
   final int i;
-  final String title, kind, last;
-  final int unread;
+  final String title, kind, last, pk;
+  final int unread, ttl;
   final bool online;
   bool get isHome => kind == 'home';
   String get name => title.replaceFirst(RegExp(r'^[@◆#]\s*'), '').split(' · ').first;
@@ -108,8 +154,9 @@ class Line {
 }
 
 class Contact {
-  Contact(this.name, this.fp);
-  final String name, fp;
+  Contact(this.name, this.fp, this.pk, this.prof);
+  final String name, fp, pk;
+  final Prof prof;
 }
 
 /// Live view of the Rust engine. Polls a cheap counter; decodes only on change.
@@ -131,6 +178,7 @@ class Hush extends ChangeNotifier {
   List<Chat> chats = [];
   List<Line> lines = [];
   List<Contact> contacts = [];
+  Prof me = const Prof();
 
   void _tick() {
     final v = _N.version();
@@ -151,12 +199,13 @@ class Hush extends ChangeNotifier {
     tz = m['tz'] as int;
     chats = [
       for (final c in m['convos'] as List)
-        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'])
+        Chat(c['i'], c['title'], c['kind'], c['unread'], c['online'], c['last'], c['pk'] ?? '', c['ttl'] ?? 0)
     ];
     lines = [
       for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'])
     ];
-    contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'])];
+    contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']))];
+    me = Prof.fromJson(m['me']);
     notifyListeners();
   }
 
@@ -165,6 +214,35 @@ class Hush extends ChangeNotifier {
     _N.submit(p);
     malloc.free(p);
     _tick();
+  }
+
+  Contact? contactByName(String n) {
+    for (final c in contacts) {
+      if (c.name == n) return c;
+    }
+    return null;
+  }
+
+  Contact? contactByPk(String pk) {
+    for (final c in contacts) {
+      if (c.pk == pk) return c;
+    }
+    return null;
+  }
+
+  /// Profile text. Pass only what changed.
+  void saveProfile({String? name, String? bio, int? color, int? font, int? fx}) {
+    final m = <String, Object>{if (name != null) 'name': name, if (bio != null) 'bio': bio, if (color != null) 'color': color, if (font != null) 'font': font, if (fx != null) 'fx': fx};
+    submit('/pset ${jsonEncode(m)}');
+  }
+
+  /// slot: av (picture), bn (banner), ef (video effect). null path clears it.
+  void setMedia(String slot, String? path) => submit('/pmedia $slot ${path ?? '-'}');
+
+  /// Auto-delete timer for a chat (0 = keep forever).
+  void setTtl(int chatIndex, int secs) {
+    select(chatIndex);
+    submit('/ttl $secs');
   }
 
   void select(int i) {

@@ -51,6 +51,59 @@ pub enum Peer {
     Chunk(Chunk),
     Invite(GroupInv),
     Sealed { gid: [u8; 16], blob: Vec<u8> },
+    /// Sender's profile card (contacts only).
+    Profile(Profile),
+    /// Ask for one profile picture / banner / effect by hash.
+    PGet { hash: [u8; 32] },
+    PData { hash: [u8; 32], idx: u32, last: bool, data: Vec<u8> },
+}
+
+pub const MAX_NAME: usize = 32;
+pub const MAX_BIO: usize = 200;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MediaRef {
+    pub hash: [u8; 32],
+    pub size: u32,
+}
+
+/// What a person shows about themselves. Media travels separately, by hash.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    pub bio: String,
+    pub color: u32,
+    pub font: u8,
+    pub fx: u8,
+    pub av: Option<MediaRef>,
+    pub bn: Option<MediaRef>,
+    pub ef: Option<MediaRef>,
+}
+
+impl Profile {
+    /// Everything from the wire is untrusted: clean text, clamp numbers, drop oversize media.
+    pub fn sanitize(&mut self) {
+        use crate::util::clean;
+        self.name = clean(&self.name).chars().take(MAX_NAME).collect();
+        self.bio = clean(&self.bio).chars().take(MAX_BIO).collect();
+        if self.color != 0 {
+            self.color |= 0xFF00_0000;
+        }
+        if self.font > 8 {
+            self.font = 0;
+        }
+        if self.fx > 8 {
+            self.fx = 0;
+        }
+        let ok = |m: &mut Option<MediaRef>, cap: usize| {
+            if matches!(m, Some(r) if r.size == 0 || r.size as usize > cap) {
+                *m = None;
+            }
+        };
+        ok(&mut self.av, crate::media::MAX_AVATAR);
+        ok(&mut self.bn, crate::media::MAX_BANNER);
+        ok(&mut self.ef, crate::media::MAX_EFFECT);
+    }
 }
 
 /// What lives inside a group/channel blob after decryption.
