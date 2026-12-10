@@ -112,7 +112,8 @@ fn open_core(home: String, pass: String, port: u16, tor: i32, lan: bool, addr: S
     if let Ok(l) = rt.block_on(TcpListener::bind((bind, port))) {
         app.listening = Some(port);
         let a2 = allowed.clone();
-        let allow: Allow = Arc::new(move |pk| a2.read().map(|s| s.contains(pk)).unwrap_or(false));
+        // anyone with your address may connect; the app lets strangers send a friend request and nothing else
+        let allow: Allow = Arc::new(move |_pk| { let _ = &a2; true });
         rt.spawn(net::serve(l, netc.clone(), allow));
     }
     if tor == 1 || tor == 2 {

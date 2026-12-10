@@ -43,6 +43,17 @@ pub struct Contact {
     pub name: String,
     pub pk: String,
     pub addr: Option<String>,
+    /// 0 = friend, 1 = saved (previewing), 2 = friend request sent.
+    #[serde(default)]
+    pub state: u8,
+}
+
+/// A friend request somebody sent us.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ReqRec {
+    pub pk: String,
+    pub addr: Option<String>,
+    pub prof: Profile,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -83,6 +94,8 @@ pub struct Vault {
     pub servers: Vec<Server>,
     pub groups: Vec<GroupRec>,
     pub chans: Vec<ChanRec>,
+    #[serde(default)]
+    pub requests: Vec<ReqRec>,
     #[serde(default)]
     pub profile: Profile,
     /// Contacts' profiles, by public key (hex).

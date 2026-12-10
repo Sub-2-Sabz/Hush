@@ -98,7 +98,8 @@ async fn main() -> Result<()> {
             Ok(l) => {
                 app.listening = Some(port);
                 let a2 = allowed.clone();
-                let allow: Allow = Arc::new(move |pk| a2.read().map(|s| s.contains(pk)).unwrap_or(false));
+                // anyone with your address may connect; the app lets strangers send a friend request and nothing else
+        let allow: Allow = Arc::new(move |_pk| { let _ = &a2; true });
                 tokio::spawn(net::serve(l, netc.clone(), allow));
             }
             Err(e) => eprintln!("warning: cannot listen on port {port}: {e}"),

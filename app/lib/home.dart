@@ -100,6 +100,17 @@ class ChatList extends StatelessWidget {
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          if (h.requests.isNotEmpty) ...[
+            Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 4), child: Text('FRIEND REQUESTS', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, letterSpacing: 1.2))),
+            for (final r in h.requests)
+              ListTile(
+                leading: ProfAvatar(name: r.prof.name.isEmpty ? '?' : r.prof.name, prof: r.prof, size: 44),
+                title: Text(r.prof.name.isEmpty ? 'New friend' : r.prof.name),
+                subtitle: const Text('Tap to see their profile'),
+                trailing: Icon(Icons.chevron_right, color: cs.primary),
+                onTap: () => showRequest(context, h, r),
+              ),
+          ],
           for (final c in h.chats.where((c) => c.isHome)) _tile(context, c),
           section('Direct messages', 'dm'),
           section('Groups', 'group'),
@@ -473,7 +484,6 @@ Future<String?> pickContact(BuildContext context, Hush h) {
   );
 }
 
-final _inviteRe = RegExp(r'^[0-9a-fA-F]{64}(@\S+)?$');
 
 void showActions(BuildContext context, Hush h, {required bool wide}) {
   void snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
@@ -496,15 +506,24 @@ void showActions(BuildContext context, Hush h, {required bool wide}) {
           );
       return SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          item(Icons.person_add_alt, 'Add contact', 'Paste a friend\'s invite', () async {
-            final r = await askFields(context, 'Add contact', ['Name', 'Invite (id@address)'], ok: 'Add', paste: 1, note: 'Verify their fingerprint by voice or in person after adding.');
-            if (r == null || r[0].isEmpty || r[1].isEmpty) return;
-            final name = r[0].replaceAll(RegExp(r'\s+'), '_');
-            if (!RegExp(r'^[A-Za-z0-9_-]{1,24}$').hasMatch(name)) return snack('Names use letters, digits, - and _ (max 24).');
-            if (!_inviteRe.hasMatch(r[1])) return snack('That does not look like an invite (id@address).');
-            h.submit('/add $name ${r[1]}');
-            h.submit('/dm $name');
-            open();
+          item(Icons.person_add_alt, 'Add friend', 'Paste an invite, preview their profile', () async {
+            final r = await askFields(context, 'Add friend', ['Invite'], ok: 'Add', paste: 0, note: 'Paste the invite your friend shared. You will see their profile before sending a request.');
+            if (r == null || r[0].trim().isEmpty) return;
+            final inv = parseInvite(r[0]);
+            if (inv == null) return snack('That is not a Hush invite. It should look like a long code, optionally followed by @address:port.');
+            final id = inv.substring(0, 64);
+            if (id == h.myId) return snack('That is your own invite.');
+            final have = h.contactByPk(id);
+            if (have == null) {
+              h.submit('/add f${id.substring(0, 6)} $inv');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+            if (!context.mounted) return;
+            showProfile(context, h, pk: id, onMessage: () {
+              final c = h.contactByPk(id);
+              if (c != null) h.submit('/dm ${c.name}');
+              open();
+            });
           }),
           item(Icons.chat_bubble_outline, 'Direct message', 'Open a chat with a contact', () async {
             final n = await pickContact(context, h);
@@ -539,10 +558,11 @@ void showActions(BuildContext context, Hush h, {required bool wide}) {
 
 void showInvite(BuildContext context, Hush h) {
   final cs = Theme.of(context).colorScheme;
-  final ready = h.addr.isNotEmpty;
   showDialog<void>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => ListenableBuilder(listenable: h, builder: (_, __) {
+      final ready = h.addr.isNotEmpty;
+      return AlertDialog(
       title: const Text('My invite'),
       content: SizedBox(
         width: 360,
@@ -553,7 +573,7 @@ void showInvite(BuildContext context, Hush h) {
             SelectableText(h.invite, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
             const SizedBox(height: 10),
             Text('Fingerprint: ${h.fp}', style: TextStyle(color: cs.primary, fontWeight: FontWeight.w600)),
-            if (!ready) Padding(padding: const EdgeInsets.only(top: 10), child: Text('No address yet. To receive connections, turn on "Receive connections via my onion address" in Settings → Network (experimental), or set a public address there. Then sign in again.', style: TextStyle(color: cs.error, fontSize: 12))),
+            if (!ready) Padding(padding: const EdgeInsets.only(top: 10), child: Text(Account.host ? 'Getting your private address through Tor. This takes up to a minute the first time. Keep the app open; this page fills in by itself.' : 'Your address is off, so friends cannot reach you. Turn on "Receive connections via my onion address" in Settings → Network, then sign in again.', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12))),
           ]),
         ),
       ),
@@ -561,7 +581,8 @@ void showInvite(BuildContext context, Hush h) {
         TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: h.invite)).then((_) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Invite copied')))), child: const Text('Copy')),
         FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(80, 44)), onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
       ],
-    ),
+    );
+    }),
   );
 }
 

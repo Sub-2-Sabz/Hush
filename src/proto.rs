@@ -51,7 +51,10 @@ pub enum Peer {
     Chunk(Chunk),
     Invite(GroupInv),
     Sealed { gid: [u8; 16], blob: Vec<u8> },
-    /// Sender's profile card (contacts only).
+    /// Friend request: the sender's text-only profile and the address to reach them.
+    Req { prof: Profile, addr: Option<String> },
+    Accept,
+    /// Sender's profile card (full for friends, text only for everyone else).
     Profile(Profile),
     /// Ask for one profile picture / banner / effect by hash.
     PGet { hash: [u8; 32] },

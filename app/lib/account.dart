@@ -73,7 +73,7 @@ class Account {
 
   // ---- network settings (applied at next sign-in)
   static int get torMode => prefs.getInt('tor') ?? (Platform.isIOS ? 0 : 1); // 0 off, 1 built-in (bundled Arti), 2 external SOCKS
-  static bool get host => prefs.getBool('host') ?? false; // publish an onion address (experimental)
+  static bool get host => prefs.getBool('host') ?? true; // publish an onion address so friends can reach you
   static int get socks => prefs.getInt('socks') ?? 9050;
   static int get port => prefs.getInt('port') ?? 7440;
   static bool get lan => prefs.getBool('lan') ?? false;

@@ -125,6 +125,9 @@ pub const HELP: &[&str] = &[
     "/me                          your ID, fingerprint and invite string",
     "/add <name> <id[@host:port]> save a contact (verify the fingerprint out-of-band!)",
     "/contacts                    list contacts",
+    "/request <name>             send a friend request to a saved contact",
+    "/accept <n> [name]          accept friend request n",
+    "/decline <n>                decline friend request n",
     "/dm <name>                   open / connect a direct chat",
     "/group new <name> [star]     create a group (mesh by default, or host-relayed star)",
     "/group invite <contact>      invite a contact into the current group",
@@ -359,15 +362,15 @@ impl App {
             .vault
             .contacts
             .iter()
-            .map(|c| json!({"name":c.name,"fp":unhex32(&c.pk).map(|p| fp(&p)).unwrap_or_default(),"pk":c.pk,
+            .map(|c| json!({"name":c.name,"fp":unhex32(&c.pk).map(|p| fp(&p)).unwrap_or_default(),"pk":c.pk,"state":c.state,
                 "profile": self.pjson(self.vault.profiles.get(&c.pk))}))
             .collect();
         let addr = self.my_addr.clone().unwrap_or_default();
         json!({
             "cur": self.cur, "header": self.header(), "fp": fp(&self.ident.pk),
-            "id": hex(&self.ident.pk), "invite": format!("{}@{}", hex(&self.ident.pk), addr),
+            "id": hex(&self.ident.pk), "invite": if addr.is_empty() { hex(&self.ident.pk) } else { format!("{}@{}", hex(&self.ident.pk), addr) },
             "addr": addr, "tor": self.tor, "status": self.status, "tz": self.vault.tz,
-            "contacts": contacts, "convos": convos, "lines": lines,
+            "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
             "me": self.pjson(Some(&self.vault.profile))
         })
         .to_string()
@@ -604,6 +607,10 @@ impl App {
 
     fn on_up(&mut self, id: u64, peer: [u8; 32], link: Link, inbound: bool) {
         self.dialing.remove(&peer);
+        let listed = self.is_listed(&peer);
+        if !listed && self.conns.values().filter(|c| !self.is_listed(&c.peer)).count() >= 8 {
+            return; // too many strangers at once: drop this link
+        }
         let initiator = if inbound { peer } else { self.ident.pk };
         if let Some(old) = self.by_peer.get(&peer).copied() {
             let oi = self.conns.get(&old).map(|c| c.initiator);
@@ -626,7 +633,16 @@ impl App {
             }
             return;
         }
+        if !listed {
+            self.send_profile(peer); // text only: lets them preview us before sending a request
+            return;
+        }
         self.push(&Key::Dm(peer), "", &format!("● {name} connected (fingerprint {})", fp(&peer)), true);
+        match self.state_of(&peer) {
+            Some(2) => self.send_req(peer),
+            Some(0) => self.send_to(peer, &Peer::Accept),
+            _ => {}
+        }
         self.send_profile(peer);
         if let Some(q) = self.pending.remove(&peer) {
             for f in q {
@@ -662,7 +678,12 @@ impl App {
     async fn on_peer(&mut self, peer: [u8; 32], p: Peer) {
         let me = self.ident.pk;
         let k = Key::Dm(peer);
+        if !self.trusted(&peer) && !matches!(p, Peer::Req { .. } | Peer::Accept | Peer::Profile(_)) {
+            return;
+        }
         match p {
+            Peer::Req { prof, addr } => self.on_req(peer, prof, addr),
+            Peer::Accept => self.on_accept(peer),
             Peer::Text(t) => self.handle(k, peer, Kind::Text(t), now()).await,
             Peer::Offer(o) => self.handle(k, peer, Kind::Offer(o), now()).await,
             Peer::Get { fid } => self.handle(k, peer, Kind::Get { fid, to: me }, now()).await,
@@ -849,9 +870,100 @@ impl App {
 
     // ------------------------------------------------------------ profiles
 
+    /// A full friend (request accepted).
     fn is_contact(&self, pk: &[u8; 32]) -> bool {
+        self.state_of(pk) == Some(0)
+    }
+
+    fn state_of(&self, pk: &[u8; 32]) -> Option<u8> {
         let h = hex(pk);
-        self.vault.contacts.iter().any(|c| c.pk == h)
+        self.vault.contacts.iter().find(|c| c.pk == h).map(|c| c.state)
+    }
+
+    /// Friends, group members and servers: everybody else is a stranger.
+    fn is_listed(&self, pk: &[u8; 32]) -> bool {
+        let h = hex(pk);
+        self.state_of(pk).is_some()
+            || self.vault.servers.iter().any(|s| s.pk == h)
+            || self.vault.groups.iter().any(|g| g.members.iter().any(|m| m.pk == h))
+    }
+
+    fn trusted(&self, pk: &[u8; 32]) -> bool {
+        let h = hex(pk);
+        self.is_contact(pk)
+            || self.vault.servers.iter().any(|s| s.pk == h)
+            || self.vault.groups.iter().any(|g| g.members.iter().any(|m| m.pk == h))
+    }
+
+    fn send_to(&self, peer: [u8; 32], p: &Peer) {
+        if let (Some(c), Ok(f)) = (self.by_peer.get(&peer).and_then(|id| self.conns.get(id)), enc(p)) {
+            c.link.try_send(f);
+        }
+    }
+
+    fn send_req(&self, peer: [u8; 32]) {
+        let mut prof = self.vault.profile.clone();
+        prof.av = None;
+        prof.bn = None;
+        prof.ef = None;
+        self.send_to(peer, &Peer::Req { prof, addr: self.my_addr.clone() });
+    }
+
+    fn requests_json(&self) -> serde_json::Value {
+        let v: Vec<serde_json::Value> = self
+            .vault
+            .requests
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                serde_json::json!({"n": i + 1, "pk": r.pk, "fp": unhex32(&r.pk).map(|p| fp(&p)).unwrap_or_default(), "profile": self.pjson(Some(&r.prof))})
+            })
+            .collect();
+        serde_json::Value::Array(v)
+    }
+
+    fn on_req(&mut self, peer: [u8; 32], mut prof: Profile, addr: Option<String>) {
+        let h = hex(&peer);
+        match self.vault.contacts.iter().position(|c| c.pk == h) {
+            Some(i) if self.vault.contacts[i].state == 0 => {
+                self.send_to(peer, &Peer::Accept);
+                return;
+            }
+            Some(i) => {
+                // we had saved or asked them too: that settles it
+                self.vault.contacts[i].state = 0;
+                self.save();
+                self.send_to(peer, &Peer::Accept);
+                self.send_profile(peer);
+                let n = self.name_of(&peer);
+                self.sys(&format!("{n} is now your friend"));
+                return;
+            }
+            None => {}
+        }
+        prof.sanitize();
+        prof.av = None;
+        prof.bn = None;
+        prof.ef = None;
+        let addr = addr.filter(|a| a.len() < 200 && a.contains(':'));
+        self.vault.requests.retain(|r| r.pk != h);
+        if self.vault.requests.len() >= 30 {
+            return;
+        }
+        let who = if prof.name.is_empty() { fp(&peer) } else { prof.name.clone() };
+        self.vault.requests.push(ReqRec { pk: h, addr, prof });
+        self.save();
+        self.sys(&format!("friend request from {who}"));
+    }
+
+    fn on_accept(&mut self, peer: [u8; 32]) {
+        let h = hex(&peer);
+        let Some(c) = self.vault.contacts.iter_mut().find(|c| c.pk == h && c.state == 2) else { return };
+        c.state = 0;
+        self.save();
+        self.send_profile(peer);
+        let n = self.name_of(&peer);
+        self.sys(&format!("{n} accepted your friend request"));
     }
 
     fn media_path(&self, h: &[u8; 32]) -> PathBuf {
@@ -907,14 +1019,15 @@ impl App {
         json!({"name":p.name,"bio":p.bio,"color":p.color,"font":p.font,"fx":p.fx,"av":h(&p.av),"bn":h(&p.bn),"ef":h(&p.ef)})
     }
 
+    /// Friends get everything; anyone else only the text part (so a stranger can preview you).
     fn send_profile(&self, peer: [u8; 32]) {
+        let mut p = self.vault.profile.clone();
         if !self.is_contact(&peer) {
-            return;
+            p.av = None;
+            p.bn = None;
+            p.ef = None;
         }
-        let Some(c) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)) else { return };
-        if let Ok(f) = enc(&Peer::Profile(self.vault.profile.clone())) {
-            c.link.try_send(f);
-        }
+        self.send_to(peer, &Peer::Profile(p));
     }
 
     fn broadcast_profile(&self) {
@@ -925,10 +1038,13 @@ impl App {
     }
 
     fn on_profile(&mut self, peer: [u8; 32], mut p: Profile) {
-        if !self.is_contact(&peer) {
-            return;
-        }
+        let Some(st) = self.state_of(&peer) else { return };
         p.sanitize();
+        if st != 0 {
+            p.av = None;
+            p.bn = None;
+            p.ef = None;
+        }
         let k = hex(&peer);
         if self.vault.profiles.get(&k) != Some(&p) {
             self.vault.profiles.insert(k, p.clone());
@@ -1384,8 +1500,12 @@ impl App {
                 if self.vault.contacts.iter().any(|c| c.name.eq_ignore_ascii_case(name) || c.pk == hex(&pk)) {
                     bail!("contact already exists");
                 }
-                self.vault.contacts.push(Contact { name: name.to_string(), pk: hex(&pk), addr });
+                let dial_to = addr.clone();
+                self.vault.contacts.push(Contact { name: name.to_string(), pk: hex(&pk), addr, state: 1 });
                 self.save();
+                if let Some(ad) = dial_to {
+                    self.dial(pk, ad);
+                }
                 self.note(&format!("added {name}. Verify this fingerprint with them over a trusted channel: {}", fp(&pk)));
                 self.idx_of(&Key::Dm(pk));
             }
@@ -1568,6 +1688,64 @@ impl App {
                         Err(e) => Local::Err(e.to_string()),
                     });
                 });
+            }
+            "request" => {
+                let name = a.get(1).ok_or_else(|| anyhow!("usage: /request <name>"))?;
+                let pk = self.contact_pk(name).ok_or_else(|| anyhow!("no such contact"))?;
+                let hx = hex(&pk);
+                let c = self.vault.contacts.iter_mut().find(|c| c.pk == hx).ok_or_else(|| anyhow!("no such contact"))?;
+                if c.state == 0 {
+                    bail!("already friends");
+                }
+                c.state = 2;
+                let addr = c.addr.clone();
+                self.save();
+                if self.by_peer.contains_key(&pk) {
+                    self.send_req(pk);
+                } else if let Some(ad) = addr {
+                    self.dial(pk, ad); // the request goes out as soon as the link is up
+                }
+                self.note("friend request sent");
+            }
+            "accept" => {
+                let n: usize = a.get(1).ok_or_else(|| anyhow!("usage: /accept <n> [name]"))?.parse()?;
+                let r = self.vault.requests.get(n.wrapping_sub(1)).cloned().ok_or_else(|| anyhow!("no such request"))?;
+                let pk = unhex32(&r.pk)?;
+                let base = a.get(2).map(|s| s.to_string()).unwrap_or_else(|| r.prof.name.clone());
+                let mut name: String = base.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(20).collect();
+                if name.is_empty() {
+                    name = format!("f{}", &r.pk[..6]);
+                }
+                let mut uniq = name.clone();
+                let mut i = 2;
+                while self.vault.contacts.iter().any(|c| c.name.eq_ignore_ascii_case(&uniq)) {
+                    uniq = format!("{name}{i}");
+                    i += 1;
+                }
+                self.vault.requests.remove(n - 1);
+                if let Some(c) = self.vault.contacts.iter_mut().find(|c| c.pk == r.pk) {
+                    c.state = 0;
+                } else {
+                    self.vault.contacts.push(Contact { name: uniq, pk: r.pk.clone(), addr: r.addr.clone(), state: 0 });
+                }
+                self.vault.profiles.insert(r.pk.clone(), r.prof.clone());
+                self.save();
+                let i = self.idx_of(&Key::Dm(pk));
+                self.cur = i;
+                if self.by_peer.contains_key(&pk) {
+                    self.send_to(pk, &Peer::Accept);
+                    self.send_profile(pk);
+                } else if let Some(ad) = r.addr {
+                    self.dial(pk, ad); // Accept and profile are sent when the link comes up
+                }
+            }
+            "decline" => {
+                let n: usize = a.get(1).ok_or_else(|| anyhow!("usage: /decline <n>"))?.parse()?;
+                if n == 0 || n > self.vault.requests.len() {
+                    bail!("no such request");
+                }
+                self.vault.requests.remove(n - 1);
+                self.save();
             }
             "ttl" => {
                 let secs: u32 = a.get(1).ok_or_else(|| anyhow!("usage: /ttl <seconds>"))?.parse()?;

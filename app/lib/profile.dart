@@ -315,8 +315,9 @@ class ProfileCard extends StatelessWidget {
 }
 
 /// Bottom sheet with someone's profile (a contact, or you when [contact] is null).
-void showProfile(BuildContext context, Hush h, {Contact? contact, bool online = false, VoidCallback? onMessage}) {
-  final me = contact == null;
+void showProfile(BuildContext context, Hush h, {Contact? contact, String? pk, bool online = false, VoidCallback? onMessage}) {
+  final me = contact == null && pk == null;
+  final key = pk ?? contact?.pk ?? '';
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -329,11 +330,12 @@ void showProfile(BuildContext context, Hush h, {Contact? contact, bool online = 
           child: ListenableBuilder(
             listenable: h,
             builder: (_, __) {
-              final c = me ? null : h.contactByPk(contact!.pk) ?? contact;
+              final c = me ? null : h.contactByPk(key) ?? contact;
+              if (!me && c == null) return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
               return ProfileCard(
-                name: me ? 'You' : c!.name,
+                name: me ? 'You' : (c!.prof.name.isNotEmpty ? c.prof.name : c.name),
                 prof: me ? h.me : c!.prof,
-                sub: me ? 'Fingerprint ${h.fp}' : c!.fp,
+                sub: me ? 'Fingerprint ${h.fp}' : (c!.friend ? c.fp : '${c.fp}\nNot friends yet. Verify this fingerprint with them.'),
                 online: me ? null : online,
                 actions: me
                     ? [
@@ -344,10 +346,52 @@ void showProfile(BuildContext context, Hush h, {Contact? contact, bool online = 
                         FilledButton.tonalIcon(onPressed: () => Clipboard.setData(ClipboardData(text: h.invite)), icon: const Icon(Icons.copy), label: const Text('Copy invite')),
                       ]
                     : [
-                        if (onMessage != null) FilledButton.icon(onPressed: () { Navigator.pop(ctx); onMessage(); }, icon: const Icon(Icons.chat_bubble_outline), label: const Text('Message')),
+                        if (c!.friend && onMessage != null) FilledButton.icon(onPressed: () { Navigator.pop(ctx); onMessage(); }, icon: const Icon(Icons.chat_bubble_outline), label: const Text('Message')),
+                        if (c.state == 1) FilledButton.icon(onPressed: () => h.submit('/request ${c.name}'), icon: const Icon(Icons.person_add_alt_1), label: const Text('Send friend request')),
+                        if (c.state == 2) const FilledButton.tonal(onPressed: null, child: Text('Request sent. Waiting for them to accept')),
                       ],
               );
             },
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Preview of a friend request with Accept / Decline.
+void showRequest(BuildContext context, Hush h, Req r) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: SingleChildScrollView(
+          child: ProfileCard(
+            name: r.prof.name.isNotEmpty ? r.prof.name : 'New friend',
+            prof: r.prof,
+            sub: '${r.fp}\nWants to be your friend. Check this fingerprint with them before accepting.',
+            actions: [
+              FilledButton.icon(
+                onPressed: () {
+                  h.submit('/accept ${r.n}');
+                  Navigator.pop(ctx);
+                },
+                icon: const Icon(Icons.check),
+                label: const Text('Accept'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  h.submit('/decline ${r.n}');
+                  Navigator.pop(ctx);
+                },
+                icon: const Icon(Icons.close),
+                label: const Text('Decline'),
+              ),
+            ],
           ),
         ),
       ),

@@ -154,9 +154,31 @@ class Line {
 }
 
 class Contact {
-  Contact(this.name, this.fp, this.pk, this.prof);
+  Contact(this.name, this.fp, this.pk, this.prof, [this.state = 0]);
   final String name, fp, pk;
   final Prof prof;
+
+  /// 0 friend, 1 saved (previewing), 2 friend request sent.
+  final int state;
+  bool get friend => state == 0;
+}
+
+/// A friend request somebody sent us.
+class Req {
+  Req(this.n, this.pk, this.fp, this.prof);
+  final int n;
+  final String pk, fp;
+  final Prof prof;
+}
+
+/// Cleans up whatever a person pastes as an invite. Returns `id` or `id@host:port`, or null.
+String? parseInvite(String raw) {
+  var s = raw.trim().replaceAll(RegExp(r'\s+'), '');
+  s = s.replaceFirst(RegExp(r'^(hush:(//)?)', caseSensitive: false), '');
+  if (s.endsWith('@')) s = s.substring(0, s.length - 1);
+  if (!RegExp(r'^[0-9a-fA-F]{64}(@[^@\s]+:\d{1,5})?$').hasMatch(s)) return null;
+  final at = s.indexOf('@');
+  return at < 0 ? s.toLowerCase() : s.substring(0, 64).toLowerCase() + s.substring(at);
 }
 
 /// Live view of the Rust engine. Polls a cheap counter; decodes only on change.
@@ -178,6 +200,10 @@ class Hush extends ChangeNotifier {
   List<Chat> chats = [];
   List<Line> lines = [];
   List<Contact> contacts = [];
+  List<Req> requests = [];
+
+  /// My own public key (the part of the invite before the @).
+  String get myId => invite.length >= 64 ? invite.substring(0, 64) : '';
   Prof me = const Prof();
 
   void _tick() {
@@ -204,7 +230,8 @@ class Hush extends ChangeNotifier {
     lines = [
       for (final l in m['lines'] as List) Line(l['ts'], l['who'], l['col'], l['text'], l['sys'])
     ];
-    contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']))];
+    contacts = [for (final c in m['contacts'] as List) Contact(c['name'], c['fp'], c['pk'] ?? '', Prof.fromJson(c['profile']), c['state'] ?? 0)];
+    requests = [for (final r in (m['requests'] as List? ?? [])) Req(r['n'], r['pk'], r['fp'], Prof.fromJson(r['profile']))];
     me = Prof.fromJson(m['me']);
     notifyListeners();
   }
