@@ -20,6 +20,18 @@ done
 # Android: internet + biometrics, FragmentActivity for local_auth, and extract native libs (libarti.so must be executable on disk)
 M=android/app/src/main/AndroidManifest.xml
 grep -q 'android.permission.INTERNET' $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application android:extractNativeLibs="true"|' $M
+mkdir -p android/app/src/main/res/xml
+RULES='<include domain="file" path="."/>
+        <include domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+        <exclude domain="file" path="tor"/>
+        <exclude domain="file" path="downloads"/>
+        <exclude domain="file" path="decoy"/>
+        <exclude domain="file" path="pin.json"/>
+        <exclude domain="file" path="duress.json"/>
+        <exclude domain="file" path="lock.json"/>'
+printf '<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>\n        %s\n</full-backup-content>\n' "$RULES" > android/app/src/main/res/xml/hush_backup.xml
+printf '<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules>\n    <cloud-backup>\n        %s\n    </cloud-backup>\n    <device-transfer>\n        %s\n    </device-transfer>\n</data-extraction-rules>\n' "$RULES" "$RULES" > android/app/src/main/res/xml/hush_extract.xml
+grep -q hush_backup $M || sed -i 's|<application|<application android:allowBackup="true" android:fullBackupContent="@xml/hush_backup" android:dataExtractionRules="@xml/hush_extract"|' $M
 grep -q FOREGROUND_SERVICE_REMOTE_MESSAGING $M || sed -i 's|<application|<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n    <application|' $M
 grep -q ForegroundService $M || sed -i 's|</application>|    <service android:name="com.pravera.flutter_foreground_task.service.ForegroundService" android:foregroundServiceType="remoteMessaging" android:exported="false"/>\n    </application>|' $M
 for f in $(find android/app/src/main -name MainActivity.kt); do sed -i 's/FlutterActivity/FlutterFragmentActivity/g' $f; done

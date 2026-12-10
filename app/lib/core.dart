@@ -33,6 +33,8 @@ class _N {
   static final media = l.lookupFunction<_P Function(_P), _P Function(_P)>('hush_media');
   static final lockSet = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_lock_set');
   static final lockCheck = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_lock_check');
+  static final backup = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_backup');
+  static final restore = l.lookupFunction<_P Function(_P, _P), _P Function(_P, _P)>('hush_restore');
 }
 
 /// Call a C function that takes strings, return its decoded JSON, free memory.
@@ -86,6 +88,10 @@ class Native {
   static Future<Uint8List?> media(String hash) => Isolate.run(() => _media(hash));
   static Future<Map<String, dynamic>> lockSet(String home, String pw) =>
       Isolate.run(() => _json((p) => _N.lockSet(p[0], p[1]), [home, pw]));
+  static Future<Map<String, dynamic>> backup(String home, String out) =>
+      Isolate.run(() => _json((p) => _N.backup(p[0], p[1]), [home, out]));
+  static Future<Map<String, dynamic>> restore(String file, String home) =>
+      Isolate.run(() => _json((p) => _N.restore(p[0], p[1]), [file, home]));
   static Future<Map<String, dynamic>> lockCheck(String home, String pw) =>
       Isolate.run(() => _json((p) => _N.lockCheck(p[0], p[1]), [home, pw]));
   /// Heavy (Argon2id) calls run off the UI isolate.

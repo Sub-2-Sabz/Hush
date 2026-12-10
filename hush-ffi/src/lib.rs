@@ -225,6 +225,26 @@ pub extern "C" fn hush_media(hash: *const c_char) -> *mut c_char {
 
 const MAX_LOCK_TRIES: u64 = 10;
 
+/// Write an encrypted-at-rest backup of the vault folder to `out`.
+#[no_mangle]
+pub extern "C" fn hush_backup(home: *const c_char, out: *const c_char) -> *mut c_char {
+    reply((|| {
+        let n = hush::backup::pack(&PathBuf::from(arg(home)), &PathBuf::from(arg(out)))?;
+        Ok(json!({"ok": true, "files": n}))
+    })())
+}
+
+/// Restore a backup into an empty home folder (never over an existing vault).
+#[no_mangle]
+pub extern "C" fn hush_restore(file: *const c_char, home: *const c_char) -> *mut c_char {
+    reply((|| {
+        let dir = PathBuf::from(arg(home));
+        std::fs::create_dir_all(&dir)?;
+        let n = hush::backup::unpack(&PathBuf::from(arg(file)), &dir, |v| v.starts_with(hush::ident::MAGIC))?;
+        Ok(json!({"ok": true, "files": n}))
+    })())
+}
+
 /// Set the app-lock password (a screen lock for the running session; the vault key is not derived from it).
 #[no_mangle]
 pub extern "C" fn hush_lock_set(home: *const c_char, pw: *const c_char) -> *mut c_char {

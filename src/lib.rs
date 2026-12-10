@@ -5,6 +5,7 @@
 
 pub mod crypto;
 pub mod ident;
+pub mod backup;
 pub mod media;
 pub mod net;
 pub mod proto;

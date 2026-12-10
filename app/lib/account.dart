@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -88,12 +89,68 @@ class Account {
     session = Hush(path, r['id'] as String);
     master = pass;
     activeHome = path;
+    autoBackup();
     locked.value = false;
     if (bg) keepAlive(true);
     return null;
   }
 
+  // ---- backup: everything in the file is already encrypted with your vault key
+
+  /// Lets the person choose where to save a backup file. Returns an error text, or null when saved.
+  static Future<String?> saveBackup() async {
+    if (isDecoy) return 'Backups are not available here.';
+    final tmpFile = File(p.join(tmp.path, 'Hush-backup.hbk'));
+    try {
+      final r = await Native.backup(activeHome ?? home, tmpFile.path);
+      if (r['ok'] != true) return (r['error'] ?? 'backup failed').toString();
+      final bytes = await tmpFile.readAsBytes();
+      final uri = await FilePicker.saveFile(dialogTitle: 'Save your Hush backup', fileName: 'Hush-backup.hbk', bytes: bytes);
+      if (uri == null) return 'Backup was not saved.';
+      try {
+        final f = File(uri.toFilePath());
+        if (!f.existsSync() || f.lengthSync() != bytes.length) await f.writeAsBytes(bytes);
+      } catch (_) {}
+      await prefs.setInt('lastBackup', DateTime.now().millisecondsSinceEpoch);
+      return null;
+    } catch (e) {
+      return 'Backup failed: $e';
+    } finally {
+      try {
+        tmpFile.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  /// Desktop: keep a copy in Documents/Hush so a reinstall never loses your data.
+  static Future<void> autoBackup() async {
+    if (!desktop || isDecoy) return;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final d = Directory(p.join(docs.path, 'Hush'));
+      await d.create(recursive: true);
+      await Native.backup(activeHome ?? home, p.join(d.path, 'Hush-backup.hbk'));
+    } catch (_) {}
+  }
+
+  /// Put a backup file back on this (empty) device. Sign in with the same email and password afterwards.
+  static Future<String?> restoreBackup(String file) async {
+    final r = await Native.restore(file, home);
+    if (r['ok'] != true) return (r['error'] ?? 'restore failed').toString();
+    try {
+      meta = jsonDecode(await File(p.join(home, 'account.json')).readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      meta = {};
+    }
+    meta['pin'] = false; // the PIN and fingerprint belong to the old device; set them up again
+    meta['bio'] = false;
+    meta['lock'] = false;
+    await saveMeta();
+    return null;
+  }
+
   static void signOut() {
+    autoBackup();
     keepAlive(false);
     locked.value = false;
     wipeFx();

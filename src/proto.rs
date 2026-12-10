@@ -54,6 +54,8 @@ pub enum Peer {
     /// Friend request: the sender's text-only profile and the address to reach them.
     Req { prof: Profile, addr: Option<String> },
     Accept,
+    /// A friend's new address (after a reinstall or a new device).
+    Addr(String),
     /// Sender's profile card (full for friends, text only for everyone else).
     Profile(Profile),
     /// Ask for one profile picture / banner / effect by hash.

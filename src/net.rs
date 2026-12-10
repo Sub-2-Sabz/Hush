@@ -437,6 +437,34 @@ pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
         }
         let cfgp = dir.join("arti.toml");
         crate::util::write_private(&cfgp, cfg.as_bytes())?;
+        // The onion address only depends on a key stored on disk, so make it now: the invite is
+        // usable at once instead of after Tor has finished connecting.
+        let mut early: Option<String> = None;
+        let mut last_err = String::new();
+        if host {
+            for sub in [
+                vec!["hss", "--nickname", "hush", "onion-address", "--generate=if-needed"],
+                vec!["hss", "--nickname", "hush", "onion-name", "--generate=if-needed"],
+            ] {
+                let out = timeout(
+                    Duration::from_secs(60),
+                    tokio::process::Command::new(&bin).arg("-c").arg(&cfgp).args(&sub).stdin(quiet()).output(),
+                )
+                .await;
+                match out {
+                    Ok(Ok(o)) => {
+                        let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                        if let Some(h) = find_onion(&t) {
+                            early = Some(format!("{h}:{port}"));
+                            break;
+                        }
+                        last_err = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(160).collect();
+                    }
+                    Ok(Err(e)) => last_err = e.to_string(),
+                    Err(_) => last_err = "timed out".into(),
+                }
+            }
+        }
         let child = tokio::process::Command::new(&bin)
             .args(["proxy", "-c"])
             .arg(&cfgp)
@@ -450,6 +478,9 @@ pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
         }
         if !host {
             return Ok(Tor { socks, onion: String::new(), _child: child });
+        }
+        if let Some(a) = early {
+            return Ok(Tor { socks, onion: a, _child: child });
         }
         for _ in 0..60 {
             for sub in [vec!["hss", "--nickname", "hush", "onion-address"], vec!["hss", "--nickname", "hush"]] {
@@ -467,7 +498,7 @@ pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
-        bail!("Tor is running but the onion address was not ready in time")
+        bail!("Tor is running but no onion address could be made ({last_err})")
     }
 
     // classic C tor

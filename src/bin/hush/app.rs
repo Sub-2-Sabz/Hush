@@ -643,6 +643,11 @@ impl App {
             Some(0) => self.send_to(peer, &Peer::Accept),
             _ => {}
         }
+        if self.is_contact(&peer) {
+            if let Some(a) = self.my_addr.clone() {
+                self.send_to(peer, &Peer::Addr(a));
+            }
+        }
         self.send_profile(peer);
         if let Some(q) = self.pending.remove(&peer) {
             for f in q {
@@ -684,6 +689,17 @@ impl App {
         match p {
             Peer::Req { prof, addr } => self.on_req(peer, prof, addr),
             Peer::Accept => self.on_accept(peer),
+            Peer::Addr(a) => {
+                let h = hex(&peer);
+                if a.len() < 200 && a.contains(':') && !a.contains(char::is_whitespace) {
+                    if let Some(c) = self.vault.contacts.iter_mut().find(|c| c.pk == h && c.state == 0) {
+                        if c.addr.as_deref() != Some(a.as_str()) {
+                            c.addr = Some(a);
+                            self.save();
+                        }
+                    }
+                }
+            }
             Peer::Text(t) => self.handle(k, peer, Kind::Text(t), now()).await,
             Peer::Offer(o) => self.handle(k, peer, Kind::Offer(o), now()).await,
             Peer::Get { fid } => self.handle(k, peer, Kind::Get { fid, to: me }, now()).await,
@@ -1232,6 +1248,12 @@ impl App {
                     self.sys(&format!("tor ready — your onion address: {onion}"));
                     if self.my_addr.is_none() {
                         self.my_addr = Some(onion);
+                    }
+                    if let Some(a) = self.my_addr.clone() {
+                        let friends: Vec<[u8; 32]> = self.by_peer.keys().copied().filter(|p| self.is_contact(p)).collect();
+                        for p in friends {
+                            self.send_to(p, &Peer::Addr(a.clone()));
+                        }
                     }
                 }
             }

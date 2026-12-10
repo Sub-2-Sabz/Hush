@@ -281,6 +281,16 @@ class _SettingsPageState extends State<SettingsPage> {
                       Navigator.of(context).pop();
                       Account.lockNow();
                     }),
+                    ListTile(
+                      leading: const Icon(Icons.cloud_download_outlined),
+                      title: const Text('Back up my data'),
+                      subtitle: Text(Account.desktop ? 'Also saved automatically to Documents/Hush. Restore it from the sign-in screen' : 'Save a file somewhere safe. After a reinstall use "Restore from a backup" on the sign-in screen'),
+                      onTap: () async {
+                        final e = await Account.saveBackup();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e ?? 'Backup saved. Your vault password is still needed to open it.')));
+                      },
+                    ),
                     ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), subtitle: const Text('Disconnects. You will need your password again'), onTap: () => signOut(context)),
                     const ListTile(leading: Icon(Icons.info_outline), title: Text('Hush 0.3'), subtitle: Text('Profiles, history and app lock')),
                   ]),

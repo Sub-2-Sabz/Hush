@@ -119,7 +119,7 @@ pub struct Store {
     key: Zeroizing<[u8; 32]>,
 }
 
-const MAGIC: &[u8; 4] = b"HSH1";
+pub const MAGIC: &[u8; 4] = b"HSH1";
 
 impl Store {
     pub fn exists(path: &Path) -> bool {

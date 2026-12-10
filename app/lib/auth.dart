@@ -24,7 +24,8 @@ class _AuthPageState extends State<AuthPage> {
   String _keyfile = '';
   bool _busy = false, _usePw = false, _show = false;
   String? _err;
-  final bool _signup = !Account.exists;
+  bool _signup = !Account.exists;
+  String? _info;
 
   @override
   void initState() {
@@ -97,6 +98,27 @@ class _AuthPageState extends State<AuthPage> {
     final pass = await Account.bioUnlock();
     if (pass == null || !mounted) return;
     await _run(() => Account.start(Account.home, pass));
+  }
+
+  Future<void> _restore() async {
+    final r = await FilePicker.pickFiles();
+    if (r.isEmpty) return;
+    final path = r.single.path;
+    if (path == null) return;
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    final e = await Account.restoreBackup(path);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _err = e;
+      if (e == null) {
+        _signup = !Account.exists;
+        _info = 'Backup restored. Sign in with the same email and password you used before.';
+      }
+    });
   }
 
   Future<void> _pickKey() async {
@@ -189,6 +211,8 @@ class _AuthPageState extends State<AuthPage> {
                   ),
                   if (!_signup && Account.hasPin) TextButton(onPressed: () => setState(() => _usePw = false), child: const Text('Use PIN')),
                 ],
+                if (_signup && !_busy) TextButton.icon(onPressed: _restore, icon: const Icon(Icons.restore), label: const Text('Restore from a backup')),
+                if (_info != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_info!, textAlign: TextAlign.center, style: TextStyle(color: cs.primary))),
                 if (_busy) ...[const SizedBox(height: 18), const LinearProgressIndicator(), const SizedBox(height: 6), Text('Deriving keys (heavy on purpose)…', textAlign: TextAlign.center, style: tt.bodySmall)],
                 if (_err != null) Padding(padding: const EdgeInsets.only(top: 16), child: Text(_err!, textAlign: TextAlign.center, style: TextStyle(color: cs.error))),
                 if (_signup) Padding(
