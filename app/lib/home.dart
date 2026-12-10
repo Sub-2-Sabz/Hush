@@ -6,8 +6,10 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'account.dart';
 import 'auth.dart';
 import 'core.dart';
+import 'commands.dart';
 import 'profile.dart';
 import 'settings.dart';
+import 'shell.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -20,6 +22,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late final Hush h = Account.session!;
+  int _tab = 0;
 
   @override
   void initState() {
@@ -29,6 +32,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Widget _page(bool wide) {
+    final w = switch (_tab) {
+      1 => FriendsTab(h: h, wide: wide),
+      2 => MeTab(h: h),
+      _ => ChatList(h: h, wide: wide),
+    };
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 280),
+      switchInCurve: Curves.easeOutCubic,
+      transitionBuilder: (child, a) => FadeTransition(
+        opacity: a,
+        child: SlideTransition(position: Tween<Offset>(begin: const Offset(0, .03), end: Offset.zero).animate(a), child: child),
+      ),
+      child: KeyedSubtree(key: ValueKey(_tab), child: w),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -36,16 +56,41 @@ class _HomePageState extends State<HomePage> {
       listenable: h,
       builder: (context, _) => LayoutBuilder(builder: (context, c) {
         final wide = c.maxWidth >= 840;
-        final list = ChatList(h: h, wide: wide);
-        if (!wide) return Scaffold(body: Stack(children: [const HushBackdrop(), SafeArea(child: list)]));
+        final huge = c.maxWidth >= 1200;
+        if (!wide) {
+          final unread = h.chats.fold<int>(0, (a, x) => a + x.unread);
+          return Scaffold(
+            body: Stack(children: [const HushBackdrop(), SafeArea(bottom: false, child: _page(false))]),
+            bottomNavigationBar: DecoratedBox(
+              decoration: BoxDecoration(border: Border(top: BorderSide(color: cs.primary.withOpacity(.14))), boxShadow: glow(cs.primary, blur: 22, a: .06)),
+              child: NavigationBar(
+                backgroundColor: cs.surfaceContainer.withOpacity(.96),
+                indicatorColor: cs.primaryContainer,
+                selectedIndex: _tab,
+                onDestinationSelected: (i) => setState(() => _tab = i),
+                destinations: [
+                  NavigationDestination(icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.chat_bubble_outline)), selectedIcon: const Icon(Icons.chat_bubble), label: 'Chats'),
+                  NavigationDestination(icon: Badge(isLabelVisible: h.requests.isNotEmpty, label: Text('${h.requests.length}'), child: const Icon(Icons.people_outline)), selectedIcon: const Icon(Icons.people), label: 'Friends'),
+                  const NavigationDestination(icon: Icon(Icons.account_circle_outlined), selectedIcon: Icon(Icons.account_circle), label: 'You'),
+                ],
+              ),
+            ),
+          );
+        }
         return Scaffold(
           body: Stack(children: [
             const HushBackdrop(),
             SafeArea(
               child: Row(children: [
-                SizedBox(width: 340, child: list),
-                VerticalDivider(width: 1, color: cs.outlineVariant),
+                SideRail(h: h, index: _tab, onSelect: (i) => setState(() => _tab = i)),
+                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)),
+                SizedBox(width: 350, child: _page(true)),
+                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)),
                 Expanded(child: ChatView(h: h, wide: true)),
+                if (huge) ...[
+                  VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(.5)),
+                  SizedBox(width: 320, child: ProfilePanel(h: h)),
+                ],
               ]),
             ),
           ]),
@@ -57,23 +102,34 @@ class _HomePageState extends State<HomePage> {
 
 // ------------------------------------------------------------------ list
 
-class ChatList extends StatelessWidget {
+class ChatList extends StatefulWidget {
   const ChatList({super.key, required this.h, required this.wide});
   final Hush h;
   final bool wide;
+  @override
+  State<ChatList> createState() => _ChatListState();
+}
+
+class _ChatListState extends State<ChatList> {
+  String _q = '';
+  Hush get h => widget.h;
+  bool get wide => widget.wide;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final q = _q.trim().toLowerCase();
+    bool hit(Chat c) => q.isEmpty || c.name.toLowerCase().contains(q);
     Widget section(String label, String kind) {
-      final items = h.chats.where((c) => c.kind == kind).toList();
+      final items = h.chats.where((c) => c.kind == kind && hit(c)).toList();
       if (items.isEmpty) return const SizedBox.shrink();
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 4), child: Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1.2))),
+        Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 4), child: Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1.2, fontWeight: FontWeight.w700))),
         for (final c in items) _tile(context, c),
       ]);
     }
 
+    final none = h.chats.where((c) => !c.isHome).isEmpty;
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 6, 4),
@@ -84,24 +140,28 @@ class ChatList extends StatelessWidget {
             child: ProfAvatar(name: h.me.name.isEmpty ? 'Me' : h.me.name, prof: h.me, size: 40),
           ),
           const SizedBox(width: 12),
-          Expanded(child: Text('Hush', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1))),
+          Text('Hush', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1)),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
+            child: Text('BETA 0.4', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+          ),
+          const Spacer(),
           IconButton(
             tooltip: Account.lockEnabled ? 'Lock' : 'Set up app lock',
             icon: Icon(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined),
             onPressed: () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
           ),
           IconButton.filledTonal(tooltip: 'New', icon: const Icon(Icons.add), onPressed: () => showActions(context, h, wide: wide)),
-          IconButton(tooltip: 'Settings', icon: const Icon(Icons.tune), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
         ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-        child: Align(alignment: Alignment.centerLeft, child: Text(h.header, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant), maxLines: 1, overflow: TextOverflow.ellipsis)),
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-          if (h.requests.isNotEmpty) ...[
-            Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 4), child: Text('FRIEND REQUESTS', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, letterSpacing: 1.2))),
+          if (q.isEmpty) Reveal(child: StatusCard(h: h, wide: wide)),
+          if (q.isEmpty) OnlineStrip(h: h, wide: wide),
+          if (h.requests.isNotEmpty && q.isEmpty) ...[
+            Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 4), child: Text('FRIEND REQUESTS', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, letterSpacing: 1.2, fontWeight: FontWeight.w700))),
             for (final r in h.requests)
               ListTile(
                 leading: ProfAvatar(name: r.prof.name.isEmpty ? '?' : r.prof.name, prof: r.prof, size: 44),
@@ -111,10 +171,19 @@ class ChatList extends StatelessWidget {
                 onTap: () => showRequest(context, h, r),
               ),
           ],
-          for (final c in h.chats.where((c) => c.isHome)) _tile(context, c),
+          if (!none)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+              child: TextField(
+                onChanged: (v) => setState(() => _q = v),
+                decoration: InputDecoration(hintText: 'Search chats', prefixIcon: const Icon(Icons.search), isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
+              ),
+            ),
+          for (final c in h.chats.where((c) => c.isHome && q.isEmpty)) _tile(context, c),
           section('Direct messages', 'dm'),
           section('Groups', 'group'),
           section('Channels', 'chan'),
+          if (none) EmptyChats(h: h, wide: wide),
         ]),
       ),
     ]);
@@ -180,8 +249,35 @@ class ChatView extends StatefulWidget {
 class _ChatViewState extends State<ChatView> {
   final _ctl = TextEditingController();
   final _focus = FocusNode();
+  int _sel = 0;
+  bool _hidePal = false;
+  String _lastText = '';
 
   Hush get h => widget.h;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl.addListener(() {
+      if (_ctl.text == _lastText) return;
+      _lastText = _ctl.text;
+      _sel = 0;
+      _hidePal = false;
+    });
+  }
+
+  /// Commands to offer right now, or null when the popup is closed.
+  List<Cmd>? get _cmds => _hidePal ? null : matchCommands(_ctl.text);
+
+  void _pickCmd(Cmd c) {
+    if (c.args.isEmpty) {
+      h.submit(c.insert);
+      _ctl.clear();
+    } else {
+      _ctl.value = TextEditingValue(text: c.insert, selection: TextSelection.collapsed(offset: c.insert.length));
+    }
+    _focus.requestFocus();
+  }
 
   void _send() {
     final t = _ctl.text.trim();
@@ -216,6 +312,21 @@ class _ChatViewState extends State<ChatView> {
         return Column(children: [
           _bar(context, chat, cs),
           Expanded(child: _messages(context, chat)),
+          if (!chat.isHome)
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _ctl,
+              builder: (_, __, ___) {
+                final list = _cmds;
+                return AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  reverseDuration: const Duration(milliseconds: 140),
+                  transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
+                  child: list == null
+                      ? const SizedBox.shrink(key: ValueKey('nopal'))
+                      : CommandPalette(key: const ValueKey('pal'), items: list, selected: _sel.clamp(0, list.length - 1), onPick: _pickCmd, hint: Account.desktop),
+                );
+              },
+            ),
           if (!chat.isHome) _composer(context, chat, cs),
         ]);
       },
@@ -228,10 +339,21 @@ class _ChatViewState extends State<ChatView> {
     final contact = chat.kind == 'dm' ? h.contactByPk(chat.pk) : null;
     final sub = chat.kind == 'dm' ? (chat.online ? 'online · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : 'end-to-end encrypted');
     final subtitle = chat.ttl > 0 ? '$sub · disappearing' : sub;
-    return Material(
-      color: cs.surfaceContainer.withOpacity(.92),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+    final accent = contact?.prof.accent ?? cs.primary;
+    return Stack(children: [
+      Positioned.fill(
+        child: ClipRect(
+          child: Stack(fit: StackFit.expand, children: [
+            ColoredBox(color: cs.surfaceContainer),
+            DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [accent.withOpacity(.16), accent.withOpacity(0)]))),
+            if (contact?.prof.bn != null) Opacity(opacity: .28, child: MemImage(contact!.prof.bn!, cacheWidth: 900)),
+            DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight, colors: [cs.surfaceContainer.withOpacity(.85), cs.surfaceContainer.withOpacity(.35)]))),
+          ]),
+        ),
+      ),
+      Positioned(left: 0, right: 0, bottom: 0, child: Container(height: 1, decoration: BoxDecoration(gradient: LinearGradient(colors: [accent.withOpacity(.0), accent.withOpacity(.45), accent.withOpacity(.0)]), boxShadow: glow(accent, blur: 8, a: .25)))),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 7),
         child: Row(children: [
           if (!widget.wide) IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.of(context).maybePop()),
           if (widget.wide) const SizedBox(width: 12),
@@ -267,7 +389,7 @@ class _ChatViewState extends State<ChatView> {
           IconButton(tooltip: 'My invite', icon: const Icon(Icons.qr_code_2), onPressed: () => showInvite(context, h)),
         ]),
       ),
-    );
+    ]);
   }
 
   Future<void> _invite(BuildContext context) async {
@@ -278,6 +400,7 @@ class _ChatViewState extends State<ChatView> {
   Widget _messages(BuildContext context, Chat chat) {
     final cs = Theme.of(context).colorScheme;
     final ls = h.lines;
+    if (ls.isEmpty && !chat.isHome) return _empty(context, chat, cs);
     return Column(children: [
       if (chat.isHome) _welcome(context, cs),
       Expanded(
@@ -290,13 +413,57 @@ class _ChatViewState extends State<ChatView> {
             final m = ls[idx];
             final prev = idx > 0 ? ls[idx - 1] : null;
             final grouped = prev != null && !prev.sys && !m.sys && prev.who == m.who && m.ts - prev.ts < 120;
-            final w = m.sys ? _sys(context, m, cs) : _bubble(context, m, grouped, cs, chat);
+            var w = m.sys ? _sys(context, m, cs) : _bubble(context, m, grouped, cs, chat);
+            if (prev == null || _day(prev.ts) != _day(m.ts)) {
+              w = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_dayChip(context, m.ts, cs), w]);
+            }
             // only the newest message animates in; older ones are drawn plainly while scrolling
             return i == 0 ? Reveal(key: ValueKey('${m.ts}${m.who}${m.text.length}$idx'), dy: 10, child: w) : w;
           },
         ),
       ),
     ]);
+  }
+
+  int _day(int ts) => (ts + h.tz * 60) ~/ 86400;
+
+  Widget _dayChip(BuildContext context, int ts, ColorScheme cs) {
+    final today = _day(DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    final d = _day(ts);
+    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final dt = DateTime.fromMillisecondsSinceEpoch((ts + h.tz * 60) * 1000, isUtc: true);
+    final label = d == today ? 'Today' : (d == today - 1 ? 'Yesterday' : '${dt.day} ${mon[dt.month - 1]}${dt.year == DateTime.now().year ? '' : ' ${dt.year}'}');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(children: [
+        Expanded(child: Divider(color: cs.outlineVariant.withOpacity(.5), indent: 12, endIndent: 10)),
+        Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1)),
+        Expanded(child: Divider(color: cs.outlineVariant.withOpacity(.5), indent: 10, endIndent: 12)),
+      ]),
+    );
+  }
+
+  Widget _empty(BuildContext context, Chat chat, ColorScheme cs) {
+    final dm = chat.kind == 'dm';
+    final contact = dm ? h.contactByPk(chat.pk) : null;
+    return Center(
+      child: Reveal(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ProfAvatar(name: chat.name, prof: contact?.prof, size: 84, icon: dm ? null : (chat.kind == 'chan' ? Icons.tag : Icons.groups_2_outlined)),
+            const SizedBox(height: 18),
+            Text(dm ? 'Say hi to ${chat.name}' : 'Nothing here yet', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Text(
+              dm && !chat.online ? 'They are offline. Tap Connect, and messages go through once you are both online.' : 'Messages are end-to-end encrypted and travel over Tor. Type / to see every command.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   Widget _welcome(BuildContext context, ColorScheme cs) {
@@ -359,6 +526,7 @@ class _ChatViewState extends State<ChatView> {
       decoration: BoxDecoration(
         color: me ? cs.primaryContainer : cs.surfaceContainerHigh,
         borderRadius: BorderRadius.only(topLeft: r, topRight: r, bottomLeft: me ? r : (grouped ? r : s), bottomRight: me ? (grouped ? r : s) : r),
+        boxShadow: me ? glow(cs.primary, blur: 14, a: .10) : null,
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!me && !grouped) FxText(m.who, prof: prof, fallbackColor: nick, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
@@ -388,6 +556,26 @@ class _ChatViewState extends State<ChatView> {
         Expanded(
           child: Focus(
             onKeyEvent: (_, e) {
+              final list = _cmds;
+              if (list != null && e is KeyDownEvent) {
+                final k = e.logicalKey;
+                if (k == LogicalKeyboardKey.arrowDown) {
+                  setState(() => _sel = (_sel + 1) % list.length);
+                  return KeyEventResult.handled;
+                }
+                if (k == LogicalKeyboardKey.arrowUp) {
+                  setState(() => _sel = (_sel - 1 + list.length) % list.length);
+                  return KeyEventResult.handled;
+                }
+                if (k == LogicalKeyboardKey.tab || (k == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed)) {
+                  _pickCmd(list[_sel.clamp(0, list.length - 1)]);
+                  return KeyEventResult.handled;
+                }
+                if (k == LogicalKeyboardKey.escape) {
+                  setState(() => _hidePal = true);
+                  return KeyEventResult.handled;
+                }
+              }
               if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && Account.desktop) {
                 _send();
                 return KeyEventResult.handled;
@@ -401,7 +589,7 @@ class _ChatViewState extends State<ChatView> {
               maxLines: 5,
               textInputAction: TextInputAction.newline,
               textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(hintText: 'Message ${chat.name}', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
+              decoration: InputDecoration(hintText: 'Message ${chat.name}  ·  type / for commands', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
             ),
           ),
         ),

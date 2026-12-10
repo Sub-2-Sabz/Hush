@@ -2,6 +2,15 @@
 
 Serverless end-to-end encrypted TUI chat in Rust. Direct chats, group chats (mesh or star), EFSSS file sharing, and an optional blind relay for Discord-style channels. Runs on Linux, Windows and Android (Termux).
 
+## What's new in Beta 0.4 (Flutter app)
+
+- New layout: bottom tabs on phones (Chats, Friends, You), a side rail plus a profile panel on wide screens.
+- Home dashboard card (Tor and address status), glowing online-friends strip, chat search.
+- Friends tab with requests, friend cards and pending contacts.
+- Chat: banner-tinted header, day dividers, friendlier empty states.
+- Type `/` in a chat for a glass command popup (arrow keys, Enter, Tab, Esc on desktop; tap on phones).
+- Friend requests, address updates, backup and restore (from 0.3.x).
+
 ## What's new in 0.3 (Flutter app)
 
 - **Profiles**: display name, bio, animated or still picture and banner, a looping video effect (MP4), accent colour, font and name effect. Shared only with your contacts, sent peer to peer, hash-checked, size-capped, and stored encrypted. Photo location/camera data is stripped before sending.

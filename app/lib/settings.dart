@@ -292,7 +292,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       },
                     ),
                     ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), subtitle: const Text('Disconnects. You will need your password again'), onTap: () => signOut(context)),
-                    const ListTile(leading: Icon(Icons.info_outline), title: Text('Hush 0.3'), subtitle: Text('Profiles, history and app lock')),
+                    const ListTile(leading: Icon(Icons.info_outline), title: Text('Hush Beta 0.4'), subtitle: Text('New layout, command popup, friends tab')),
                   ]),
                 ),
               ],
