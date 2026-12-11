@@ -136,6 +136,7 @@ pub struct App {
     pub tor: bool,
     /// off | starting | ready | failed: <why>
     pub tor_state: String,
+    pub media_err: String,
     pub tor_cfg: Option<(PathBuf, u16, bool)>,
     pub listening: Option<u16>,
     conns: HashMap<u64, Conn>,
@@ -233,6 +234,7 @@ impl App {
             my_addr: None,
             tor: false,
             tor_state: "off".into(),
+            media_err: String::new(),
             tor_cfg: None,
             listening: None,
             conns: HashMap::new(),
@@ -264,7 +266,7 @@ impl App {
         }
         a.refresh_allowed();
         a.load_history();
-        a.sys("welcome to hush. type /help. nothing is stored on any server; your vault is encrypted.");
+        a.sys("Welcome to Hush. Nothing is stored on any server, and your vault is encrypted.");
         a
     }
 
@@ -344,7 +346,7 @@ impl App {
         json!({
             "cur": self.cur, "header": self.header(), "fp": fp(&self.ident.pk),
             "id": hex(&self.ident.pk), "invite": if addr.is_empty() { hex(&self.ident.pk) } else { format!("{}@{}", hex(&self.ident.pk), addr) },
-            "addr": addr, "tor": self.tor, "torState": self.tor_state, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
+            "addr": addr, "tor": self.tor, "torState": self.tor_state, "merr": self.media_err, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
             "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
             "me": self.pjson(Some(&self.vault.profile))
         })
@@ -1245,8 +1247,12 @@ impl App {
                 self.serving.remove(&k);
             }
             Local::ProfMedia { slot, res } => match res {
-                Err(e) => self.note(&format!("error: {e}")),
+                Err(e) => {
+                    self.media_err = e.clone();
+                    self.note(&format!("error: {e}"));
+                }
                 Ok(data) => {
+                    self.media_err.clear();
                     let hash: [u8; 32] = Blake2s256::digest(&data).into();
                     let r = MediaRef { hash, size: data.len() as u32 };
                     if let Err(e) = self.write_media(&hash, &data) {
@@ -1360,7 +1366,7 @@ impl App {
     async fn send_text(&mut self, text: String) {
         let text: String = text.chars().take(MAX_TEXT).collect();
         let Some(key) = self.convos[self.cur].key.clone() else {
-            self.note("open a chat first (/help)");
+            self.note("Open a chat first.");
             return;
         };
         match self.out_for(&key) {
@@ -1771,12 +1777,17 @@ impl App {
                 }
                 let tx = self.loc.clone();
                 let slot = slot.to_string();
+                let is_deco = slot == "dc";
+                self.media_err.clear();
                 tokio::task::spawn_blocking(move || {
                     let r = (|| -> std::result::Result<Vec<u8>, String> {
                         use std::io::Read;
                         let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
                         let mut buf = Vec::new();
                         Read::take(&mut f, cap as u64 + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                        if is_deco && !media::may_be_transparent(&buf) {
+                            return Err("A decoration needs a transparent background (PNG, GIF or WebP with a see-through middle). Otherwise it would cover your picture.".to_string());
+                        }
                         media::prepare(buf, video, cap).map_err(|e| e.to_string())
                     })();
                     let _ = tx.send(Local::ProfMedia { slot, res: r });
@@ -1808,7 +1819,7 @@ impl App {
                     self.note(&x);
                 }
             }
-            _ => bail!("unknown command, try /help"),
+            _ => bail!("unknown command"),
         }
         Ok(())
     }

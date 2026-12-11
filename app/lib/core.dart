@@ -214,6 +214,8 @@ class Hush extends ChangeNotifier {
 
   /// off | starting | ready | failed: <why>
   String torState = 'off';
+  /// Why the last picture/video upload was refused ('' = fine).
+  String mediaErr = '';
   bool get torFailed => torState.startsWith('failed');
   String get torWhy => torFailed ? torState.substring(6).trim() : '';
 
@@ -247,6 +249,7 @@ class Hush extends ChangeNotifier {
     socks = (m['socks'] as num?)?.toInt() ?? 0;
     tor = m['tor'] as bool;
     torState = (m['torState'] as String?) ?? 'off';
+    mediaErr = (m['merr'] as String?) ?? '';
     tz = m['tz'] as int;
     chats = [
       for (final c in m['convos'] as List)

@@ -443,7 +443,8 @@ class _ProfileEditorState extends State<ProfileEditor> {
   void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
   Future<void> _pick(String slot, {required bool video, required int cap}) async {
-    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: video ? ['mp4'] : ['png', 'jpg', 'jpeg', 'gif', 'webp']));
+    final exts = video ? ['mp4'] : (slot == 'dc' ? ['png', 'gif', 'webp'] : ['png', 'jpg', 'jpeg', 'gif', 'webp']);
+    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: exts));
     if (r.isEmpty) return;
     final path = r.single.path;
     if (path == null) return;
@@ -452,7 +453,9 @@ class _ProfileEditorState extends State<ProfileEditor> {
       return;
     }
     h.setMedia(slot, path);
-    _snack('Updated. Your friends get it in a moment.');
+    await Future.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    _snack(h.mediaErr.isNotEmpty ? h.mediaErr : 'Updated. Your friends get it in a moment.');
   }
 
   void _save() {
@@ -507,6 +510,8 @@ class _ProfileEditorState extends State<ProfileEditor> {
                   ]),
                 ),
                 mediaRow(Icons.auto_awesome_outlined, 'Your own decoration (transparent PNG, GIF or WebP, up to 1 MB)', h.me.dc, 'dc', false, 1024 * 1024),
+                if (h.mediaErr.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(h.mediaErr, style: tt.bodySmall?.copyWith(color: cs.error))),
+                if (h.me.dc != null) Text('If your picture is hidden behind a square, your decoration has a solid background. Tap the X to remove it.', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                 head('Profile theme'),
                 Wrap(spacing: 10, runSpacing: 10, children: [
                   for (var i = 1; i < pThemes.length; i++) _themeChip(i, cs),

@@ -151,7 +151,7 @@ class _ChatListState extends State<ChatList> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
-            child: Text('BETA 0.5.6', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+            child: Text('BETA 0.5.8', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
           ),
           const Spacer(),
           IconButton(

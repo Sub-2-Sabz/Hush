@@ -11,6 +11,15 @@ class Release {
 
 /// Newest first.
 const releases = <Release>[
+  Release('0.5.8', 'Dec 2026', 'Decorations fixed', [
+    'Your own decoration must have a transparent background; solid ones are refused with a clear message instead of covering your picture',
+    'Built-in decorations no longer use blur filters, so they draw the same on every phone',
+    'Upload errors for pictures and videos now show in the profile editor',
+  ]),
+  Release('0.5.7', 'Dec 2026', 'Tor start fix', [
+    'Fixes "Tor could not start: unable to determine HOME directory" on Android',
+    'Welcome and error messages no longer mention the removed /help command',
+  ]),
   Release('0.5.6', 'Dec 2026', 'Fixes', [
     'Tor now starts on Android: it was quitting at once because of a folder permission check',
     'Fixes friends not being able to connect: invites now wait for your Tor address, and cannot be copied before it exists',

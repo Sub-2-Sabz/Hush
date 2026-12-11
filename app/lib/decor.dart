@@ -74,13 +74,8 @@ class _DecoPainter extends CustomPainter {
         canvas.drawCircle(c, r * 1.08, ring);
       case 2: // neon pulse
         final k = .5 + .5 * sin(2 * pi * t);
+        _glowCircle(canvas, c, r * 1.1, r * .1, a, .55 + .45 * k, r * (.12 + .18 * k));
         ring
-          ..strokeWidth = r * .1
-          ..color = a.withOpacity(.55 + .45 * k)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * (.06 + .1 * k));
-        canvas.drawCircle(c, r * 1.1, ring);
-        ring
-          ..maskFilter = null
           ..strokeWidth = r * .06
           ..color = Color.lerp(a, Colors.white, .6)!;
         canvas.drawCircle(c, r * 1.1, ring);
@@ -92,7 +87,9 @@ class _DecoPainter extends CustomPainter {
       case 4: // halo
         final bob = sin(2 * pi * t) * r * .05;
         final rect = Rect.fromCenter(center: c + Offset(0, -r * 1.22 + bob), width: r * 1.25, height: r * .36);
-        canvas.drawOval(rect, Paint()..style = PaintingStyle.stroke..strokeWidth = r * .12..color = const Color(0xFFFFE082).withOpacity(.5)..maskFilter = MaskFilter.blur(BlurStyle.normal, r * .12));
+        for (var i = 3; i >= 1; i--) {
+          canvas.drawOval(rect, Paint()..style = PaintingStyle.stroke..strokeWidth = r * (.08 + .06 * i)..color = const Color(0xFFFFE082).withOpacity(.16));
+        }
         canvas.drawOval(rect, Paint()..style = PaintingStyle.stroke..strokeWidth = r * .08..color = const Color(0xFFFFE082));
       case 5: // crown
         final y = c.dy - r * .95;
@@ -141,16 +138,29 @@ class _DecoPainter extends CustomPainter {
         for (var i = 0; i < 3; i++) {
           final ang = 2 * pi * (t + i / 3);
           final p = c + Offset(cos(ang), sin(ang)) * r * 1.2;
-          canvas.drawCircle(p, r * .11, Paint()..color = (i == 0 ? b : a)..maskFilter = MaskFilter.blur(BlurStyle.normal, r * .05));
+          canvas.drawCircle(p, r * .16, Paint()..color = (i == 0 ? b : a).withOpacity(.25));
+          canvas.drawCircle(p, r * .11, Paint()..color = (i == 0 ? b : a));
           canvas.drawCircle(p, r * .07, Paint()..color = Colors.white);
         }
       case 9: // aurora
-        ring
-          ..strokeWidth = r * .2
-          ..shader = sweep([a, b, a.withOpacity(.2), b, a], -2 * pi * t * .5)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * .08);
-        canvas.drawCircle(c, r * 1.1, ring);
+        final sh = sweep([a, b, a.withOpacity(.2), b, a], -2 * pi * t * .5);
+        for (final w in [.3, .2, .1]) {
+          ring
+            ..strokeWidth = r * w
+            ..shader = sh;
+          canvas.saveLayer(Offset.zero & size, Paint()..color = Colors.white.withOpacity(w < .15 ? .9 : .35));
+          canvas.drawCircle(c, r * 1.1, ring);
+          canvas.restore();
+        }
     }
+  }
+
+  /// A soft glow made of a few wider, fainter rings (no blur filter, so it draws the same everywhere).
+  void _glowCircle(Canvas canvas, Offset c, double rad, double w, Color col, double op, double spread) {
+    for (var i = 4; i >= 1; i--) {
+      canvas.drawCircle(c, rad, Paint()..style = PaintingStyle.stroke..strokeWidth = w + spread * i / 2..color = col.withOpacity(op * .14));
+    }
+    canvas.drawCircle(c, rad, Paint()..style = PaintingStyle.stroke..strokeWidth = w..color = col.withOpacity(op));
   }
 
   void _star(Canvas canvas, Offset p, double s, Color col) {

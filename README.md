@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml"><img src="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/status-beta%200.5.6-F2B345" alt="beta 0.5.6">
+  <img src="https://img.shields.io/badge/status-beta%200.5.8-F2B345" alt="beta 0.5.8">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-444" alt="platforms">
   <img src="https://img.shields.io/badge/license-GPLv3-444" alt="GPLv3">
 </p>

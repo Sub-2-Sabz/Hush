@@ -272,6 +272,40 @@ fn scrub_boxes(d: &mut [u8], depth: u8) -> Option<()> {
     Some(())
 }
 
+/// Can this image have see-through pixels? (Used for avatar decorations, which are drawn over a
+/// picture: an opaque one would hide it.) GIFs are accepted since their transparency is per frame.
+pub fn may_be_transparent(d: &[u8]) -> bool {
+    match sniff(d) {
+        Some(Fmt::Png) => {
+            if matches!(d.get(25), Some(4) | Some(6)) {
+                return true;
+            }
+            // palette or grey/colour images are transparent only with a tRNS chunk
+            let mut i = 8;
+            while let (Some(len), Some(kind)) = (be32(d, i), d.get(i + 4..i + 8)) {
+                if kind == b"tRNS" {
+                    return true;
+                }
+                if kind == b"IDAT" || kind == b"IEND" {
+                    return false;
+                }
+                i = match i.checked_add(len as usize).and_then(|x| x.checked_add(12)) {
+                    Some(n) => n,
+                    None => return false,
+                };
+            }
+            false
+        }
+        Some(Fmt::Gif) => true,
+        Some(Fmt::Webp) => match d.get(12..16) {
+            Some(b"VP8X") => d.get(20).map_or(false, |f| f & 0x10 != 0),
+            Some(b"VP8L") => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Validate one profile file. `video`: effect slot (MP4) vs picture slot.
 pub fn check(d: &[u8], video: bool, max: usize) -> Result<Fmt, &'static str> {
     if d.len() > max {
@@ -340,6 +374,19 @@ mod tests {
         assert_eq!(check(png, false, 1000), Ok(Fmt::Png));
         assert!(check(png, true, 1000).is_err());
         assert!(check(png, false, 10).is_err());
+    }
+
+    #[test]
+    fn transparency_detection() {
+        let rgba = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0";
+        let rgb = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x02\0\0\0\0\0\0\0\0IDAT";
+        assert!(may_be_transparent(rgba));
+        assert!(!may_be_transparent(rgb));
+        assert!(!may_be_transparent(&[0xff, 0xd8, 0xff, 0xe0, 0, 0]));
+        assert!(!may_be_transparent(b"junk"));
+        for n in 0..rgb.len() {
+            let _ = may_be_transparent(&rgb[..n]);
+        }
     }
 
     #[test]

@@ -446,6 +446,21 @@ async fn wait_up(child: &mut tokio::process::Child, port: u16, secs: u64, log: &
     bail!("Tor did not start listening in time: {}", log_tail(log))
 }
 
+/// Arti looks up its folders from HOME / XDG_*. Android apps have no HOME, which made Arti quit with
+/// "unable to determine HOME directory". Give it folders inside Hush's own private data directory.
+fn tor_env(cmd: &mut tokio::process::Command, dir: &Path) {
+    let h = dir.join("home");
+    for sub in ["", "data", "config", "cache", "state", "run"] {
+        let _ = std::fs::create_dir_all(h.join(sub));
+    }
+    cmd.env("HOME", &h)
+        .env("XDG_DATA_HOME", h.join("data"))
+        .env("XDG_CONFIG_HOME", h.join("config"))
+        .env("XDG_CACHE_HOME", h.join("cache"))
+        .env("XDG_STATE_HOME", h.join("state"))
+        .env("XDG_RUNTIME_DIR", h.join("run"));
+}
+
 /// Ask Arti for the onion address of our service. Returns the address, or why not.
 async fn arti_onion(bin: &Path, cfgp: &Path, generate: bool, secs: u64) -> std::result::Result<String, String> {
     let mut why = String::new();
@@ -457,6 +472,9 @@ async fn arti_onion(bin: &Path, cfgp: &Path, generate: bool, secs: u64) -> std::
             c.arg("--generate=if-needed");
         }
         c.stdin(std::process::Stdio::null()).kill_on_drop(true);
+        if let Some(d) = cfgp.parent() {
+            tor_env(&mut c, d);
+        }
         match timeout(Duration::from_secs(secs), c.output()).await {
             Ok(Ok(o)) => {
                 let t = strip_ansi(&format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)));
@@ -511,9 +529,10 @@ pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
                 Err(e) => last_err = e,
             }
         }
-        let mut child = tokio::process::Command::new(&bin)
-            .args(["proxy", "-c"])
-            .arg(&cfgp)
+        let mut cmd = tokio::process::Command::new(&bin);
+        cmd.args(["proxy", "-c"]).arg(&cfgp);
+        tor_env(&mut cmd, dir);
+        let mut child = cmd
             .stdin(quiet())
             .stdout(to_log()?)
             .stderr(to_log()?)
