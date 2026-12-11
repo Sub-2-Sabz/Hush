@@ -29,7 +29,11 @@ class HushApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         navigatorKey: navKey,
         theme: t.build(),
-        builder: (_, child) => AppShell(navKey: navKey, child: child ?? const SizedBox()),
+        builder: (_, child) {
+          final shell = AppShell(navKey: navKey, child: child ?? const SizedBox());
+          if (t.glass == GlassKind.none) return shell;
+          return GlassScope(kind: t.glass, child: Stack(children: [Positioned.fill(child: GlassBackground(theme: t)), shell]));
+        },
         home: const Splash(),
       ),
     );

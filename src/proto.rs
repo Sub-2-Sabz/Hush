@@ -83,9 +83,35 @@ pub struct Profile {
     pub av: Option<MediaRef>,
     pub bn: Option<MediaRef>,
     pub ef: Option<MediaRef>,
+    /// Profile wallpaper (image or animation).
+    pub wp: Option<MediaRef>,
+    /// Custom avatar decoration (transparent image or animation).
+    pub dc: Option<MediaRef>,
+    /// Built-in avatar decoration, 0 = none.
+    pub deco: u8,
+    /// Second colour of the profile theme (0 = derive from `color`).
+    pub c2: u32,
+    /// Built-in profile theme preset, 0 = custom colours.
+    pub ptheme: u8,
+    /// How the profile card is drawn: 0 solid, 1 glass, 2 outline.
+    pub card: u8,
 }
 
 impl Profile {
+    /// All media slots, in a fixed order.
+    pub fn refs(&self) -> [&Option<MediaRef>; 5] {
+        [&self.av, &self.bn, &self.ef, &self.wp, &self.dc]
+    }
+
+    /// Text-only version: what strangers and pending friends may see.
+    pub fn strip_media(&mut self) {
+        self.av = None;
+        self.bn = None;
+        self.ef = None;
+        self.wp = None;
+        self.dc = None;
+    }
+
     /// Everything from the wire is untrusted: clean text, clamp numbers, drop oversize media.
     pub fn sanitize(&mut self) {
         use crate::util::clean;
@@ -100,6 +126,18 @@ impl Profile {
         if self.fx > 8 {
             self.fx = 0;
         }
+        if self.deco > 24 {
+            self.deco = 0;
+        }
+        if self.ptheme > 24 {
+            self.ptheme = 0;
+        }
+        if self.card > 2 {
+            self.card = 0;
+        }
+        if self.c2 != 0 {
+            self.c2 |= 0xFF00_0000;
+        }
         let ok = |m: &mut Option<MediaRef>, cap: usize| {
             if matches!(m, Some(r) if r.size == 0 || r.size as usize > cap) {
                 *m = None;
@@ -108,6 +146,8 @@ impl Profile {
         ok(&mut self.av, crate::media::MAX_AVATAR);
         ok(&mut self.bn, crate::media::MAX_BANNER);
         ok(&mut self.ef, crate::media::MAX_EFFECT);
+        ok(&mut self.wp, crate::media::MAX_WALLPAPER);
+        ok(&mut self.dc, crate::media::MAX_DECO);
     }
 }
 

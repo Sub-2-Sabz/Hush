@@ -4,49 +4,37 @@ import 'package:flutter/material.dart';
 
 import 'widgets.dart';
 
-/// One slash command, as shown in the "/" popup.
+/// One quick action in the "/" popup. Nothing here is typed syntax: pick it and it runs.
 class Cmd {
-  const Cmd(this.name, this.args, this.desc, this.icon);
-  final String name, args, desc;
+  const Cmd(this.id, this.name, this.desc, this.icon, {this.kinds});
+  final String id, name, desc;
   final IconData icon;
 
-  /// Text put in the message box when picked. Commands without arguments run at once.
-  String get insert => args.isEmpty ? '/$name' : '/$name ';
+  /// Chat kinds this action is for (dm, group, chan). Null = every chat.
+  final Set<String>? kinds;
 }
 
-/// Keep in step with the engine's /help list.
 const commands = <Cmd>[
-  Cmd('help', '', 'Show every command', Icons.help_outline),
-  Cmd('me', '', 'Your ID, fingerprint and invite', Icons.badge_outlined),
-  Cmd('add', '<name> <invite>', 'Save a contact from their invite', Icons.person_add_alt),
-  Cmd('request', '<name>', 'Send a friend request', Icons.person_add_alt_1_outlined),
-  Cmd('accept', '<n> [name]', 'Accept friend request n', Icons.check_circle_outline),
-  Cmd('decline', '<n>', 'Decline friend request n', Icons.cancel_outlined),
-  Cmd('contacts', '', 'List your contacts', Icons.people_outline),
-  Cmd('dm', '<name>', 'Open or connect a direct chat', Icons.chat_bubble_outline),
-  Cmd('group', 'new <name> [star] · invite <contact>', 'Create a group or invite someone', Icons.groups_2_outlined),
-  Cmd('gjoin', '<n>', 'Accept a pending group invite', Icons.login),
-  Cmd('server', 'add <name> <id@host:port>', 'Register your own relay server', Icons.dns_outlined),
-  Cmd('join', '<server> <channel> [passcode]', 'Join or create a channel', Icons.tag),
-  Cmd('passcode', '', 'Show this channel\'s passcode', Icons.vpn_key_outlined),
-  Cmd('send', '<path>', 'Offer a file to this chat', Icons.attach_file),
-  Cmd('get', '<n>', 'Accept incoming file n', Icons.download_outlined),
-  Cmd('files', '', 'List file transfers', Icons.folder_open_outlined),
-  Cmd('ttl', '<seconds>', 'Auto-delete messages after N seconds (0 keeps)', Icons.timer_outlined),
-  Cmd('pset', '<json>', 'Set profile name, bio, colour, font, effect', Icons.brush_outlined),
-  Cmd('pmedia', 'av|bn|ef <path|->', 'Set picture, banner or video effect', Icons.image_outlined),
-  Cmd('tz', '<minutes>', 'Set your UTC offset, e.g. 360', Icons.schedule),
+  Cmd('file', 'Send a file', 'Share a file with this chat', Icons.attach_file),
+  Cmd('timer', 'Disappearing messages', 'Choose when messages delete themselves', Icons.timer_outlined),
+  Cmd('connect', 'Connect', 'Reach them now', Icons.bolt_outlined, kinds: {'dm'}),
+  Cmd('profile', 'Their profile', 'See their card', Icons.account_circle_outlined, kinds: {'dm'}),
+  Cmd('invite_group', 'Invite a friend to this group', 'Pick someone from your friends', Icons.person_add_alt_1_outlined, kinds: {'group'}),
+  Cmd('passcode', 'Show channel passcode', 'Share it so others can join', Icons.vpn_key_outlined, kinds: {'chan'}),
+  Cmd('my_invite', 'My invite', 'Show your code and QR', Icons.qr_code_2),
+  Cmd('add_friend', 'Add a friend', 'Paste an invite', Icons.person_add_alt),
+  Cmd('edit_profile', 'Edit my profile', 'Picture, banner, decoration, theme', Icons.brush_outlined),
+  Cmd('themes', 'Change app theme', 'Classic, frosted and liquid glass', Icons.palette_outlined),
 ];
 
-/// Commands that fit what has been typed so far (`null` when the popup should be hidden).
-List<Cmd>? matchCommands(String text) {
-  if (!text.startsWith('/') || text.contains(RegExp(r'\s'))) return null;
-  final q = text.substring(1).toLowerCase();
-  if (q.isEmpty) return commands;
-  final starts = commands.where((c) => c.name.startsWith(q)).toList();
-  if (starts.isNotEmpty) return starts;
-  final has = commands.where((c) => c.name.contains(q)).toList();
-  return has.isEmpty ? null : has;
+/// Actions that fit what has been typed so far for this kind of chat (`null` when the popup should be hidden).
+List<Cmd>? matchCommands(String text, String kind) {
+  if (!text.startsWith('/') || text.contains('\n')) return null;
+  final q = text.substring(1).trim().toLowerCase();
+  final all = commands.where((c) => c.kinds == null || c.kinds!.contains(kind)).toList();
+  if (q.isEmpty) return all;
+  final hit = all.where((c) => c.name.toLowerCase().contains(q) || c.desc.toLowerCase().contains(q)).toList();
+  return hit.isEmpty ? null : hit;
 }
 
 /// Frosted-glass list that springs up above the message box.
@@ -126,7 +114,7 @@ class _CommandPaletteState extends State<CommandPalette> with SingleTickerProvid
                     child: Row(children: [
                       Icon(Icons.terminal, size: 16, color: cs.primary),
                       const SizedBox(width: 8),
-                      Text('COMMANDS', style: tt.labelSmall?.copyWith(color: cs.primary, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                      Text('QUICK ACTIONS', style: tt.labelSmall?.copyWith(color: cs.primary, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
                       const Spacer(),
                       Text(widget.hint ? '↑ ↓ move · Enter pick · Esc close' : '${widget.items.length}', style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
                     ]),
@@ -188,8 +176,7 @@ class _CommandPaletteState extends State<CommandPalette> with SingleTickerProvid
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: '/${c.name}', style: TextStyle(fontWeight: FontWeight.w700, color: sel ? cs.onPrimaryContainer : cs.onSurface)),
-                        if (c.args.isNotEmpty) TextSpan(text: '  ${c.args}', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                        TextSpan(text: c.name, style: TextStyle(fontWeight: FontWeight.w700, color: sel ? cs.onPrimaryContainer : cs.onSurface)),
                       ]),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

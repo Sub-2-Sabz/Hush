@@ -7,6 +7,10 @@ import 'core.dart';
 import 'home.dart';
 import 'profile.dart';
 import 'theme.dart';
+import 'changelog.dart';
+import 'themes_page.dart';
+import 'updater.dart';
+import 'version.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -173,18 +177,18 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
               if (!widget.welcome) ...[
                 head('Appearance'),
-                Wrap(spacing: 10, runSpacing: 10, children: [
-                  for (final t in themes)
-                    ChoiceChip(
-                      selected: t.id == cur.id,
-                      onSelected: (_) async {
-                        await Account.setTheme(t);
-                        setState(() {});
-                      },
-                      avatar: CircleAvatar(backgroundColor: t.seed, radius: 8),
-                      label: Text(t.name),
-                    ),
-                ]),
+                Card(
+                  child: ListTile(
+                    leading: CircleAvatar(backgroundColor: cur.seed, radius: 14),
+                    title: const Text('Themes'),
+                    subtitle: Text('${cur.name}. Classic, frosted glass and liquid glass'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()));
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
                 head('Convenience'),
                 Card(
                   child: Column(children: [
@@ -292,7 +296,19 @@ class _SettingsPageState extends State<SettingsPage> {
                       },
                     ),
                     ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), subtitle: const Text('Disconnects. You will need your password again'), onTap: () => signOut(context)),
-                    const ListTile(leading: Icon(Icons.info_outline), title: Text('Hush Beta 0.4'), subtitle: Text('New layout, command popup, friends tab')),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.system_update_alt),
+                      title: const Text('Check for updates when Hush opens'),
+                      subtitle: const Text('Asks GitHub for the newest version, through Tor'),
+                      value: Account.updateCheck,
+                      onChanged: (v) async {
+                        await Account.prefs.setBool('updateCheck', v);
+                        setState(() {});
+                      },
+                    ),
+                    if (Account.session != null) ListTile(leading: const Icon(Icons.refresh), title: const Text('Check for updates now'), onTap: () => Updater.checkAndPrompt(context, Account.session!, manual: true)),
+                    ListTile(leading: const Icon(Icons.history), title: const Text('Changelog'), subtitle: const Text('What changed in each version'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChangelogPage()))),
+                    const ListTile(leading: Icon(Icons.info_outline), title: Text('Hush Beta $kVersion'), subtitle: Text('Serverless, private, over Tor')),
                   ]),
                 ),
               ],

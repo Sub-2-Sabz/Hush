@@ -1,7 +1,7 @@
 name: hush
 description: Hush — serverless end-to-end encrypted messenger.
 publish_to: none
-version: 0.4.0+1
+version: 0.5.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -21,6 +21,8 @@ dependencies:
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
+  socks5_proxy: ^2.1.2
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

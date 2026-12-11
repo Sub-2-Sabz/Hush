@@ -122,10 +122,10 @@ class Native {
 
 /// A person's profile card as the engine reports it (media are hashes).
 class Prof {
-  const Prof({this.name = '', this.bio = '', this.color = 0, this.font = 0, this.fx = 0, this.av, this.bn, this.ef});
+  const Prof({this.name = '', this.bio = '', this.color = 0, this.font = 0, this.fx = 0, this.av, this.bn, this.ef, this.wp, this.dc, this.deco = 0, this.c2 = 0, this.ptheme = 0, this.card = 0});
   final String name, bio;
-  final int color, font, fx;
-  final String? av, bn, ef;
+  final int color, font, fx, deco, c2, ptheme, card;
+  final String? av, bn, ef, wp, dc;
   Color? get accent => color == 0 ? null : Color(color);
   factory Prof.fromJson(dynamic j) {
     if (j is! Map) return const Prof();
@@ -138,6 +138,12 @@ class Prof {
       av: j['av'] as String?,
       bn: j['bn'] as String?,
       ef: j['ef'] as String?,
+      wp: j['wp'] as String?,
+      dc: j['dc'] as String?,
+      deco: (j['deco'] as num?)?.toInt() ?? 0,
+      c2: (j['c2'] as num?)?.toInt() ?? 0,
+      ptheme: (j['ptheme'] as num?)?.toInt() ?? 0,
+      card: (j['card'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -201,6 +207,9 @@ class Hush extends ChangeNotifier {
   int _ver = -1;
   int cur = 0;
   String header = '', fp = '', invite = '', addr = '', status = '';
+
+  /// Port of the built-in Tor, 0 until it is running.
+  int socks = 0;
   bool tor = false;
   int tz = 0;
   List<Chat> chats = [];
@@ -227,6 +236,7 @@ class Hush extends ChangeNotifier {
     invite = m['invite'] as String;
     addr = m['addr'] as String;
     status = m['status'] as String;
+    socks = (m['socks'] as num?)?.toInt() ?? 0;
     tor = m['tor'] as bool;
     tz = m['tz'] as int;
     chats = [
@@ -264,12 +274,22 @@ class Hush extends ChangeNotifier {
   }
 
   /// Profile text. Pass only what changed.
-  void saveProfile({String? name, String? bio, int? color, int? font, int? fx}) {
-    final m = <String, Object>{if (name != null) 'name': name, if (bio != null) 'bio': bio, if (color != null) 'color': color, if (font != null) 'font': font, if (fx != null) 'fx': fx};
+  void saveProfile({String? name, String? bio, int? color, int? font, int? fx, int? deco, int? c2, int? ptheme, int? card}) {
+    final m = <String, Object>{
+      if (name != null) 'name': name,
+      if (bio != null) 'bio': bio,
+      if (color != null) 'color': color,
+      if (font != null) 'font': font,
+      if (fx != null) 'fx': fx,
+      if (deco != null) 'deco': deco,
+      if (c2 != null) 'c2': c2,
+      if (ptheme != null) 'ptheme': ptheme,
+      if (card != null) 'card': card,
+    };
     submit('/pset ${jsonEncode(m)}');
   }
 
-  /// slot: av (picture), bn (banner), ef (video effect). null path clears it.
+  /// slot: av (picture), bn (banner), ef (video effect), wp (wallpaper), dc (custom decoration). null path clears it.
   void setMedia(String slot, String? path) => submit('/pmedia $slot ${path ?? '-'}');
 
   /// Auto-delete timer for a chat (0 = keep forever).

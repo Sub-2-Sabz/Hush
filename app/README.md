@@ -1,26 +1,29 @@
-# Hush app (Stage 1)
+# Hush app
 
-Flutter (Material 3) UI on top of the Rust core (`../hush-ffi`). Windows, Linux, Android, iOS/macOS.
-Sign-in: email + password (always), optional key file, PIN, duress PIN (decoy vault), biometric / device unlock.
-Chats: direct, group (mesh or star), your own blind-relay servers with channels, EFSSS file sharing.
-Themes: Sun, Midnight, Daylight, Ocean, Forest, Rose, Violet, Graphite.
+The Flutter (Material 3) front end for [Hush](../README.md), on top of the Rust core in `../hush-ffi`. Targets Android, Windows and Linux.
 
-## Build on GitHub (recommended)
-Push this folder to a repo. `.github/workflows/build.yml` builds Linux, Windows and Android (arm64) in the cloud.
-- Every push to `main`: builds appear under Actions -> the run -> Artifacts.
-- Tag `git tag v0.2.0 && git push --tags`: also publishes a GitHub Release with all downloads.
-First run may need a small tweak (Arti feature names are set in the `env:` block of the workflow). Paste any error back.
+## Layout of `lib/`
 
-## Build locally
-`cd app && bash scripts/setup.sh`, then `scripts/build_linux.sh`, `scripts/build_windows.ps1` or `scripts/build_android.sh` (iOS/macOS: Mac only).
+| File | Purpose |
+| --- | --- |
+| `main.dart`, `auth.dart`, `lock.dart` | Start-up, sign-in and restore, app lock |
+| `updater.dart`, `changelog.dart`, `version.dart` | Update check over Tor and the in-app changelog |
+| `account.dart`, `backup.dart` | Local account state, backup and restore, background keep-alive |
+| `core.dart` | Bridge to the Rust engine and the live session model |
+| `home.dart`, `shell.dart`, `commands.dart` | Layout, chat screen, friends, `/` quick actions |
+| `profile.dart`, `decor.dart` | Profiles, avatar decorations, wallpapers, profile themes, editor |
+| `settings.dart`, `themes_page.dart`, `theme.dart`, `widgets.dart` | Settings, the Themes panel, twelve themes (classic, frosted and liquid glass), shared glow and glass widgets |
 
-## Tor (nothing to install)
-Tor (Arti) is bundled inside the app package. Default: outbound-only, so you can reach people who are reachable.
-To be reachable yourself, switch on Settings -> Network -> "Receive connections via my onion address" and sign in again. Arti's onion hosting is experimental (no DoS protection or guard hardening yet).
-iOS cannot run a bundled Tor process, so iOS has no built-in Tor.
+## Build
 
-## Honest notes
-- Not compiled or run by the author (no Flutter/network in the build sandbox). Expect small fixes on first build; send errors back.
-- "Passkey" here means device biometrics/PIN gating a hardware-backed key store, not WebAuthn (no server to verify against).
-- Email is only mixed into your key. No account exists anywhere; a forgotten password cannot be recovered.
-- Stage 2 (profiles, banners, video effects, fonts) and app lock are in 0.3. Not yet compiled by the author: expect to fix small things on first build and send the errors back.
+`cd app && bash scripts/setup.sh`, then `scripts/build_linux.sh`, `scripts/build_windows.ps1` or `scripts/build_android.sh`. GitHub Actions does the same on every push (`.github/workflows/build.yml`).
+
+`setup.sh` also regenerates launcher icons from `assets/logo.png`. To change the app icon, replace that file (1024 x 1024 PNG).
+
+## Tor
+
+Tor (Arti) is bundled in the app package, so users install nothing. Onion hosting is on by default so friends can reach you. It can be turned off in Settings → Network.
+
+## Releasing
+
+Bump `version:` in `pubspec.yaml` and `kVersion` in `lib/version.dart`, then tag (`git tag v0.5.1 && git push --tags`). The workflow publishes a release; the update pop-up reads its notes. Keep the asset names containing `android`, `windows` and `linux`, because the app picks the download by those words.

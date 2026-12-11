@@ -6,6 +6,8 @@ import 'core.dart';
 import 'home.dart';
 import 'profile.dart';
 import 'settings.dart';
+import 'themes_page.dart';
+import 'version.dart';
 import 'widgets.dart';
 
 /// Open a direct chat with a friend (and connect to them).
@@ -38,12 +40,15 @@ class StatusCard extends StatelessWidget {
     final sub = ready ? 'Friends can connect to you privately, no server involved.' : (h.tor ? 'Takes up to a minute the first time. Keep the app open.' : 'Turn Tor on in Settings to reach friends.');
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-      child: Container(
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), boxShadow: glow(cs.primary, blur: 30, a: .12)),
+        child: GlassBox(
+          radius: 26,
+          child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(26),
           gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [cs.primary.withOpacity(.20), cs.surfaceContainer, cs.surfaceContainer]),
           border: Border.all(color: cs.primary.withOpacity(.22)),
-          boxShadow: glow(cs.primary, blur: 30, a: .12),
         ),
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -75,6 +80,8 @@ class StatusCard extends StatelessWidget {
             Expanded(child: FilledButton.tonalIcon(style: FilledButton.styleFrom(minimumSize: const Size(0, 46)), onPressed: () => showInvite(context, h), icon: const Icon(Icons.qr_code_2), label: const Text('My invite'))),
           ]),
         ]),
+          ),
+        ),
       ),
     );
   }
@@ -218,15 +225,17 @@ class FriendsTab extends StatelessWidget {
 
   Widget _card(BuildContext context, ColorScheme cs, Color accent, Widget child, {VoidCallback? onTap}) => Padding(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            gradient: LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight, colors: [accent.withOpacity(.14), cs.surfaceContainer]),
-            border: Border.all(color: accent.withOpacity(.16)),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(borderRadius: BorderRadius.circular(22), onTap: onTap, child: Padding(padding: const EdgeInsets.all(12), child: child)),
+        child: GlassBox(
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight, colors: [accent.withOpacity(.14), cs.surfaceContainer]),
+              border: Border.all(color: accent.withOpacity(.16)),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(borderRadius: BorderRadius.circular(22), onTap: onTap, child: Padding(padding: const EdgeInsets.all(12), child: child)),
+            ),
           ),
         ),
       );
@@ -334,7 +343,8 @@ class MeTab extends StatelessWidget {
         delay: 80,
         child: Card(
           child: Column(children: [
-            tile(Icons.tune, 'Settings', 'Themes, network, security', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
+            tile(Icons.palette_outlined, 'Themes', 'Classic, frosted glass and liquid glass', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()))),
+            tile(Icons.tune, 'Settings', 'Network, security, updates', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
             tile(Account.lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined, Account.lockEnabled ? 'Lock now' : 'Set up app lock', 'Protect the app with a password', () => Account.lockEnabled ? Account.lockNow() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage()))),
             tile(Icons.cloud_download_outlined, 'Back up my data', 'Keep a copy so a reinstall loses nothing', () async {
               final e = await Account.saveBackup();
@@ -345,7 +355,7 @@ class MeTab extends StatelessWidget {
           ]),
         ),
       ),
-      Padding(padding: const EdgeInsets.only(top: 18), child: Center(child: Text('Hush Beta 0.4', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1.2)))),
+      Padding(padding: const EdgeInsets.only(top: 18), child: Center(child: Text('Hush Beta $kVersion', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 1.2)))),
     ]);
   }
 }
@@ -363,7 +373,7 @@ class SideRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final unread = h.chats.fold<int>(0, (a, c) => a + c.unread);
-    return NavigationRail(
+    return GlassBox(radius: 0, child: NavigationRail(
       backgroundColor: cs.surfaceContainerLow.withOpacity(.6),
       selectedIndex: index,
       onDestinationSelected: onSelect,
@@ -387,7 +397,7 @@ class SideRail extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

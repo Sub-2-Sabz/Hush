@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -12,6 +13,7 @@ import 'package:path/path.dart' as p;
 
 import 'account.dart';
 import 'core.dart';
+import 'decor.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -109,7 +111,7 @@ class ProfAvatar extends StatelessWidget {
     );
     final av = prof?.av;
     final pic = av == null ? letter : MemImage(av, cacheWidth: (size * 2.5).round(), fallback: letter);
-    return SizedBox.square(
+    final core = SizedBox.square(
       dimension: size,
       child: Stack(clipBehavior: Clip.none, children: [
         Positioned.fill(child: ClipOval(child: pic)),
@@ -117,6 +119,9 @@ class ProfAvatar extends StatelessWidget {
           Positioned(right: -1, bottom: -1, child: online! ? PulseDot(color: Colors.greenAccent.shade400, size: max(10, size * .27)) : Container(width: max(10, size * .27), height: max(10, size * .27), decoration: BoxDecoration(color: cs.outline, shape: BoxShape.circle, border: Border.all(color: cs.surface, width: 2)))),
       ]),
     );
+    final pr = prof;
+    if (pr == null || (pr.deco == 0 && pr.dc == null)) return core;
+    return AvatarDeco(size: size, deco: pr.deco, custom: pr.dc, a: pr.mainColor(cs), b: pr.sideColor(cs), child: core);
   }
 }
 
@@ -274,17 +279,26 @@ class ProfileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final accent = prof.accent ?? cs.primary;
+    final accent = prof.mainColor(cs);
+    final side = prof.sideColor(cs);
     final shown = (preview ?? (prof.name.isEmpty ? name : prof.name));
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: cs.surfaceContainer, borderRadius: BorderRadius.circular(28), boxShadow: glow(accent, blur: 36, a: .18)),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final glass = prof.card == 1, outline = prof.card == 2;
+    final themeData = prof.themed ? Theme.of(context).copyWith(colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: cs.brightness)) : Theme.of(context);
+    Widget body = DecoratedBox(
+        decoration: BoxDecoration(
+          color: outline ? Colors.transparent : (glass ? cs.surfaceContainer.withOpacity(.5) : cs.surfaceContainer),
+          borderRadius: BorderRadius.circular(28),
+          border: outline ? Border.all(color: accent.withOpacity(.75), width: 1.6) : (glass ? Border.all(color: Colors.white.withOpacity(.16)) : null),
+          boxShadow: glow(accent, blur: 36, a: .18),
+        ),
+        child: Stack(children: [
+          if (prof.wp != null) Positioned.fill(child: MemImage(prof.wp!, cacheWidth: 1080)),
+          if (prof.wp != null) Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cs.surface.withOpacity(.05), cs.surface.withOpacity(.78)], stops: const [.15, .85])))),
+          Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(
             height: 150,
             child: Stack(fit: StackFit.expand, children: [
-              DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withOpacity(.55), accent.withOpacity(.12)]))),
+              DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withOpacity(.6), side.withOpacity(.25)]))),
               if (prof.bn != null) MemImage(prof.bn!, cacheWidth: 1080),
               if (prof.ef != null && Account.fxOn) FxVideo(prof.ef!, key: ValueKey(prof.ef)),
               DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, cs.surfaceContainer.withOpacity(.9)], stops: const [.55, 1]))),
@@ -308,9 +322,11 @@ class ProfileCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 0),
+          ]),
         ]),
-      ),
     );
+    if (glass) body = ClipRRect(borderRadius: BorderRadius.circular(28), child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: body));
+    return Theme(data: themeData, child: ClipRRect(borderRadius: BorderRadius.circular(28), child: body));
   }
 }
 
@@ -412,6 +428,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
   late final _name = TextEditingController(text: widget.h.me.name);
   late final _bio = TextEditingController(text: widget.h.me.bio);
   late int _color = widget.h.me.color, _font = widget.h.me.font, _fx = widget.h.me.fx;
+  late int _deco = widget.h.me.deco, _c2 = widget.h.me.c2, _ptheme = widget.h.me.ptheme, _card = widget.h.me.card;
   bool _saved = false;
 
   Hush get h => widget.h;
@@ -435,11 +452,11 @@ class _ProfileEditorState extends State<ProfileEditor> {
       return;
     }
     h.setMedia(slot, path);
-    _snack(video ? 'Effect updated' : 'Picture updated');
+    _snack('Updated. Your friends get it in a moment.');
   }
 
   void _save() {
-    h.saveProfile(name: _name.text.trim(), bio: _bio.text.trim(), color: _color, font: _font, fx: _fx);
+    h.saveProfile(name: _name.text.trim(), bio: _bio.text.trim(), color: _color, font: _font, fx: _fx, deco: _deco, c2: _c2, ptheme: _ptheme, card: _card);
     setState(() => _saved = true);
     _snack('Profile saved and sent to your contacts');
   }
@@ -452,7 +469,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
     return ListenableBuilder(
       listenable: h,
       builder: (_, __) {
-        final live = Prof(name: _name.text, bio: _bio.text, color: _color, font: _font, fx: _fx, av: h.me.av, bn: h.me.bn, ef: h.me.ef);
+        final live = Prof(name: _name.text, bio: _bio.text, color: _color, font: _font, fx: _fx, av: h.me.av, bn: h.me.bn, ef: h.me.ef, wp: h.me.wp, dc: h.me.dc, deco: _deco, c2: _c2, ptheme: _ptheme, card: _card);
         Widget mediaRow(IconData i, String label, String? have, String slot, bool video, int cap) => ListTile(
               contentPadding: EdgeInsets.zero,
               leading: CircleAvatar(backgroundColor: cs.primaryContainer, child: Icon(i, color: cs.onPrimaryContainer)),
@@ -480,12 +497,45 @@ class _ProfileEditorState extends State<ProfileEditor> {
                 mediaRow(Icons.account_circle_outlined, 'Profile picture (animated OK)', h.me.av, 'av', false, 2 * 1024 * 1024),
                 mediaRow(Icons.panorama_outlined, 'Banner (animated OK)', h.me.bn, 'bn', false, 4 * 1024 * 1024),
                 mediaRow(Icons.movie_filter_outlined, 'Video effect (MP4, up to 6 MB)', h.me.ef, 'ef', true, 6 * 1024 * 1024),
+                mediaRow(Icons.wallpaper_outlined, 'Profile wallpaper (animated OK, up to 6 MB)', h.me.wp, 'wp', false, 6 * 1024 * 1024),
                 Text('Location and camera details are removed from pictures before they are sent. Only your contacts receive them.', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                head('Colour'),
+                head('Avatar decoration'),
+                SizedBox(
+                  height: 96,
+                  child: ListView(scrollDirection: Axis.horizontal, children: [
+                    for (var i = 0; i < pDecos.length; i++) _decoTile(i, live, cs),
+                  ]),
+                ),
+                mediaRow(Icons.auto_awesome_outlined, 'Your own decoration (transparent PNG, GIF or WebP, up to 1 MB)', h.me.dc, 'dc', false, 1024 * 1024),
+                head('Profile theme'),
+                Wrap(spacing: 10, runSpacing: 10, children: [
+                  for (var i = 1; i < pThemes.length; i++) _themeChip(i, cs),
+                ]),
+                const SizedBox(height: 14),
+                Text('Or pick your own two colours', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                const SizedBox(height: 8),
                 Wrap(spacing: 10, runSpacing: 10, children: [
                   _swatch(null, cs),
                   for (final c in pColors) _swatch(c, cs),
                 ]),
+                const SizedBox(height: 10),
+                Wrap(spacing: 10, runSpacing: 10, children: [
+                  for (final c in [0, ...pColors]) _swatch2(c, cs),
+                ]),
+                head('Card style'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (var i = 0; i < pCards.length; i++)
+                    ChoiceChip(
+                      selected: _card == i,
+                      onSelected: (_) => setState(() {
+                        _card = i;
+                        _saved = false;
+                      }),
+                      label: Text(pCards[i]),
+                    ),
+                ]),
+                head('Name colour'),
+                Text('Used for your name and as the main colour when no theme is picked.', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                 head('Font'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (var i = 0; i < pFonts.length; i++)
@@ -518,12 +568,87 @@ class _ProfileEditorState extends State<ProfileEditor> {
     );
   }
 
+  Widget _decoTile(int i, Prof live, ColorScheme cs) {
+    final sel = _deco == i;
+    final a = live.mainColor(cs), b = live.sideColor(cs);
+    return Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: GestureDetector(
+        onTap: () => setState(() {
+          _deco = i;
+          _saved = false;
+        }),
+        child: Column(children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: 72,
+            height: 72,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(20), border: Border.all(color: sel ? cs.primary : Colors.transparent, width: 2), boxShadow: sel ? glow(cs.primary, blur: 14, a: .35) : null),
+            child: AvatarDeco(
+              size: 40,
+              deco: i,
+              custom: null,
+              a: a,
+              b: b,
+              child: ProfAvatar(name: live.name.isEmpty ? 'You' : live.name, prof: Prof(av: live.av, color: live.color), size: 40),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(pDecos[i], style: Theme.of(context).textTheme.labelSmall),
+        ]),
+      ),
+    );
+  }
+
+  Widget _themeChip(int i, ColorScheme cs) {
+    final t = pThemes[i];
+    final sel = _ptheme == i;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _ptheme = sel ? 0 : i;
+        _saved = false;
+      }),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.fromLTRB(6, 6, 14, 6),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(30), color: cs.surfaceContainerHigh, border: Border.all(color: sel ? Color(t.a) : Colors.transparent, width: 2), boxShadow: sel ? glow(Color(t.a), blur: 14, a: .4) : null),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 28, height: 28, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [Color(t.a), Color(t.b)]))),
+          const SizedBox(width: 8),
+          Text(t.name),
+        ]),
+      ),
+    );
+  }
+
+  /// Second colour (only used when no preset theme is picked).
+  Widget _swatch2(int c, ColorScheme cs) {
+    final sel = c == _c2;
+    final col = c == 0 ? cs.outline : Color(c);
+    return GestureDetector(
+      onTap: () => setState(() {
+        _c2 = c;
+        _ptheme = 0;
+        _saved = false;
+      }),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(color: col.withOpacity(c == 0 ? .35 : 1), shape: BoxShape.circle, border: Border.all(color: sel ? cs.onSurface : Colors.transparent, width: 2.5)),
+        child: c == 0 ? Icon(Icons.autorenew, size: 16, color: cs.onSurface) : null,
+      ),
+    );
+  }
+
   Widget _swatch(int? c, ColorScheme cs) {
     final sel = (c ?? 0) == _color;
     final col = c == null ? cs.primary : Color(c);
     return GestureDetector(
       onTap: () => setState(() {
         _color = c ?? 0;
+        _ptheme = 0;
         _saved = false;
       }),
       child: AnimatedContainer(

@@ -10,6 +10,8 @@ import 'commands.dart';
 import 'profile.dart';
 import 'settings.dart';
 import 'shell.dart';
+import 'themes_page.dart';
+import 'updater.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -30,6 +32,10 @@ class _HomePageState extends State<HomePage> {
     if (widget.firstRun) {
       WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage(welcome: true))));
     }
+    // look for a new version a few seconds after start, once Tor has had time to come up
+    Future<void>.delayed(const Duration(seconds: 4), () {
+      if (mounted) Updater.checkAndPrompt(context, h);
+    });
   }
 
   Widget _page(bool wide) {
@@ -63,7 +69,7 @@ class _HomePageState extends State<HomePage> {
             body: Stack(children: [const HushBackdrop(), SafeArea(bottom: false, child: _page(false))]),
             bottomNavigationBar: DecoratedBox(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: cs.primary.withOpacity(.14))), boxShadow: glow(cs.primary, blur: 22, a: .06)),
-              child: NavigationBar(
+              child: GlassBox(radius: 0, child: NavigationBar(
                 backgroundColor: cs.surfaceContainer.withOpacity(.96),
                 indicatorColor: cs.primaryContainer,
                 selectedIndex: _tab,
@@ -73,7 +79,7 @@ class _HomePageState extends State<HomePage> {
                   NavigationDestination(icon: Badge(isLabelVisible: h.requests.isNotEmpty, label: Text('${h.requests.length}'), child: const Icon(Icons.people_outline)), selectedIcon: const Icon(Icons.people), label: 'Friends'),
                   const NavigationDestination(icon: Icon(Icons.account_circle_outlined), selectedIcon: Icon(Icons.account_circle), label: 'You'),
                 ],
-              ),
+              )),
             ),
           );
         }
@@ -145,7 +151,7 @@ class _ChatListState extends State<ChatList> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
-            child: Text('BETA 0.4', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+            child: Text('BETA 0.5', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
           ),
           const Spacer(),
           IconButton(
@@ -267,22 +273,65 @@ class _ChatViewState extends State<ChatView> {
   }
 
   /// Commands to offer right now, or null when the popup is closed.
-  List<Cmd>? get _cmds => _hidePal ? null : matchCommands(_ctl.text);
+  List<Cmd>? get _cmds {
+    if (_hidePal || h.chats.isEmpty) return null;
+    final chat = h.chats[h.cur.clamp(0, h.chats.length - 1)];
+    return matchCommands(_ctl.text, chat.kind);
+  }
 
   void _pickCmd(Cmd c) {
-    if (c.args.isEmpty) {
-      h.submit(c.insert);
-      _ctl.clear();
-    } else {
-      _ctl.value = TextEditingValue(text: c.insert, selection: TextSelection.collapsed(offset: c.insert.length));
-    }
+    _ctl.clear();
     _focus.requestFocus();
+    final chat = h.chats[h.cur.clamp(0, h.chats.length - 1)];
+    final contact = chat.kind == 'dm' ? h.contactByPk(chat.pk) : null;
+    switch (c.id) {
+      case 'file':
+        _attach();
+      case 'timer':
+        _timerSheet(chat);
+      case 'connect':
+        h.submit('/dm ${chat.name}');
+      case 'profile':
+        if (contact != null) showProfile(context, h, contact: contact, online: chat.online);
+      case 'invite_group':
+        _invite(context);
+      case 'passcode':
+        h.submit('/passcode');
+      case 'my_invite':
+        showInvite(context, h);
+      case 'add_friend':
+        showActions(context, h, wide: widget.wide);
+      case 'edit_profile':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileEditor(h: h)));
+      case 'themes':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemesPage()));
+    }
+  }
+
+  void _timerSheet(Chat chat) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 8), child: Align(alignment: Alignment.centerLeft, child: Text('Disappearing messages', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)))),
+          for (final t in _ttls)
+            ListTile(
+              leading: Icon(chat.ttl == t.$1 ? Icons.radio_button_checked : Icons.radio_button_off),
+              title: Text(t.$2),
+              onTap: () {
+                Navigator.pop(ctx);
+                h.setTtl(chat.i, t.$1);
+              },
+            ),
+        ]),
+      ),
+    );
   }
 
   void _send() {
     final t = _ctl.text.trim();
     if (t.isEmpty) return;
-    h.submit(t);
+    h.submit(t.startsWith('/') ? '/$t' : t); // a leading / is plain text, never a command
     _ctl.clear();
     _focus.requestFocus();
   }
@@ -340,7 +389,7 @@ class _ChatViewState extends State<ChatView> {
     final sub = chat.kind == 'dm' ? (chat.online ? 'online · end-to-end encrypted' : 'offline') : (chat.isHome ? 'status & invites' : 'end-to-end encrypted');
     final subtitle = chat.ttl > 0 ? '$sub · disappearing' : sub;
     final accent = contact?.prof.accent ?? cs.primary;
-    return Stack(children: [
+    return GlassBox(radius: 0, child: Stack(children: [
       Positioned.fill(
         child: ClipRect(
           child: Stack(fit: StackFit.expand, children: [
@@ -389,7 +438,7 @@ class _ChatViewState extends State<ChatView> {
           IconButton(tooltip: 'My invite', icon: const Icon(Icons.qr_code_2), onPressed: () => showInvite(context, h)),
         ]),
       ),
-    ]);
+    ]));
   }
 
   Future<void> _invite(BuildContext context) async {
@@ -589,7 +638,7 @@ class _ChatViewState extends State<ChatView> {
               maxLines: 5,
               textInputAction: TextInputAction.newline,
               textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(hintText: 'Message ${chat.name}  ·  type / for commands', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
+              decoration: InputDecoration(hintText: 'Message ${chat.name}  ·  type / for actions', border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none)),
             ),
           ),
         ),

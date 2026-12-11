@@ -4,6 +4,8 @@
 pub const MAX_AVATAR: usize = 2 * 1024 * 1024;
 pub const MAX_BANNER: usize = 4 * 1024 * 1024;
 pub const MAX_EFFECT: usize = 6 * 1024 * 1024;
+pub const MAX_WALLPAPER: usize = 6 * 1024 * 1024;
+pub const MAX_DECO: usize = 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 
 #[derive(Clone, Copy, PartialEq, Debug)]

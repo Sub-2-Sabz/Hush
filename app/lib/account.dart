@@ -60,6 +60,7 @@ class Account {
   static bool get lockEnabled => meta['lock'] == true && File(p.join(home, 'lock.json')).existsSync();
   static bool get isDecoy => activeHome != null && activeHome != home;
   static int get lockAfter => prefs.getInt('lockAfter') ?? 60; // seconds away before the app locks
+  static bool get updateCheck => prefs.getBool('updateCheck') ?? true; // look for a new version on each start
   static bool get bg => prefs.getBool('bg') ?? true; // stay connected in the background (Android)
   static bool get fxOn => prefs.getBool('fx') ?? true; // play contacts' video effects
   static Directory get fxDir => Directory(p.join(tmp.path, 'hush_fx'));

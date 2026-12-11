@@ -6,7 +6,6 @@ use hush::net::{self, Ev, Link, Net};
 use hush::media;
 use hush::proto::*;
 use hush::util::*;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
@@ -121,29 +120,6 @@ impl Out {
     }
 }
 
-pub const HELP: &[&str] = &[
-    "/me                          your ID, fingerprint and invite string",
-    "/add <name> <id[@host:port]> save a contact (verify the fingerprint out-of-band!)",
-    "/contacts                    list contacts",
-    "/request <name>             send a friend request to a saved contact",
-    "/accept <n> [name]          accept friend request n",
-    "/decline <n>                decline friend request n",
-    "/dm <name>                   open / connect a direct chat",
-    "/group new <name> [star]     create a group (mesh by default, or host-relayed star)",
-    "/group invite <contact>      invite a contact into the current group",
-    "/gjoin <n>                   accept pending group invite n",
-    "/server add <name> <id@host:port>   register your own relay",
-    "/join <server> <channel> [passcode]  join a channel (omit passcode to create one)",
-    "/passcode                    show this channel's passcode",
-    "/send <path>                 EFSSS: offer a file to this chat",
-    "/get <n>                     EFSSS: accept incoming file n",
-    "/files                       list transfers",
-    "/tz <minutes>                set your UTC offset, e.g. /tz 360",
-    "/ttl <seconds>               auto-delete messages in this chat after N seconds (0 = keep)",
-    "/pset <json>                 set profile text: name, bio, color, font, fx",
-    "/pmedia av|bn|ef <path|->    set (or clear with -) profile picture, banner or video effect",
-    "Tab / Ctrl-N / Ctrl-P switch chats · PgUp/PgDn scroll · Ctrl-C quit",
-];
 
 pub struct App {
     pub ident: Arc<Ident>,
@@ -155,9 +131,6 @@ pub struct App {
     allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
     pub convos: Vec<Convo>,
     pub cur: usize,
-    pub input: Vec<char>,
-    pub pos: usize,
-    pub scroll: usize,
     pub status: String,
     pub my_addr: Option<String>,
     pub tor: bool,
@@ -253,9 +226,6 @@ impl App {
             allowed,
             convos: vec![Convo { key: None, title: "hush".into(), lines: vec![], unread: 0 }],
             cur: 0,
-            input: vec![],
-            pos: 0,
-            scroll: 0,
             status: String::new(),
             my_addr: None,
             tor: false,
@@ -302,11 +272,11 @@ impl App {
     }
 
     pub fn note_start(&mut self, id: &str) {
-        self.sys(&format!("your ID: {id}"));
-        self.sys("share your invite with /me, add friends with /add <name> <id@host:port>");
+        let _ = id;
+        self.sys("Welcome to Hush. Tap Add friend to paste an invite, or share yours from My invite.");
     }
 
-    /// Headless entry: run one line exactly as typed in the TUI.
+    /// Run one line from the app (plain text is sent, "/word" is an internal action).
     pub async fn submit(&mut self, line: &str) {
         let line = line.trim();
         if line.is_empty() {
@@ -369,7 +339,7 @@ impl App {
         json!({
             "cur": self.cur, "header": self.header(), "fp": fp(&self.ident.pk),
             "id": hex(&self.ident.pk), "invite": if addr.is_empty() { hex(&self.ident.pk) } else { format!("{}@{}", hex(&self.ident.pk), addr) },
-            "addr": addr, "tor": self.tor, "status": self.status, "tz": self.vault.tz,
+            "addr": addr, "tor": self.tor, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
             "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
             "me": self.pjson(Some(&self.vault.profile))
         })
@@ -919,9 +889,7 @@ impl App {
 
     fn send_req(&self, peer: [u8; 32]) {
         let mut prof = self.vault.profile.clone();
-        prof.av = None;
-        prof.bn = None;
-        prof.ef = None;
+        prof.strip_media();
         self.send_to(peer, &Peer::Req { prof, addr: self.my_addr.clone() });
     }
 
@@ -958,9 +926,7 @@ impl App {
             None => {}
         }
         prof.sanitize();
-        prof.av = None;
-        prof.bn = None;
-        prof.ef = None;
+        prof.strip_media();
         let addr = addr.filter(|a| a.len() < 200 && a.contains(':'));
         self.vault.requests.retain(|r| r.pk != h);
         if self.vault.requests.len() >= 30 {
@@ -1000,7 +966,7 @@ impl App {
     fn all_refs(&self) -> Vec<[u8; 32]> {
         let mut v = vec![];
         for p in std::iter::once(&self.vault.profile).chain(self.vault.profiles.values()) {
-            for m in [&p.av, &p.bn, &p.ef].into_iter().flatten() {
+            for m in p.refs().into_iter().flatten() {
                 v.push(m.hash);
             }
         }
@@ -1032,16 +998,14 @@ impl App {
         use serde_json::json;
         let Some(p) = p else { return serde_json::Value::Null };
         let h = |m: &Option<MediaRef>| m.as_ref().filter(|r| self.media_path(&r.hash).exists()).map(|r| hex(&r.hash));
-        json!({"name":p.name,"bio":p.bio,"color":p.color,"font":p.font,"fx":p.fx,"av":h(&p.av),"bn":h(&p.bn),"ef":h(&p.ef)})
+        json!({"name":p.name,"bio":p.bio,"color":p.color,"font":p.font,"fx":p.fx,"av":h(&p.av),"bn":h(&p.bn),"ef":h(&p.ef),"wp":h(&p.wp),"dc":h(&p.dc),"deco":p.deco,"c2":p.c2,"ptheme":p.ptheme,"card":p.card})
     }
 
     /// Friends get everything; anyone else only the text part (so a stranger can preview you).
     fn send_profile(&self, peer: [u8; 32]) {
         let mut p = self.vault.profile.clone();
         if !self.is_contact(&peer) {
-            p.av = None;
-            p.bn = None;
-            p.ef = None;
+            p.strip_media();
         }
         self.send_to(peer, &Peer::Profile(p));
     }
@@ -1057,9 +1021,7 @@ impl App {
         let Some(st) = self.state_of(&peer) else { return };
         p.sanitize();
         if st != 0 {
-            p.av = None;
-            p.bn = None;
-            p.ef = None;
+            p.strip_media();
         }
         let k = hex(&peer);
         if self.vault.profiles.get(&k) != Some(&p) {
@@ -1071,6 +1033,8 @@ impl App {
             (&p.av, media::MAX_AVATAR, false),
             (&p.bn, media::MAX_BANNER, false),
             (&p.ef, media::MAX_EFFECT, true),
+            (&p.wp, media::MAX_WALLPAPER, false),
+            (&p.dc, media::MAX_DECO, false),
         ];
         let mut asks = vec![];
         for (m, cap, video) in slots {
@@ -1095,7 +1059,7 @@ impl App {
             return;
         }
         let p = &self.vault.profile;
-        if ![&p.av, &p.bn, &p.ef].iter().any(|m| matches!(m, Some(r) if r.hash == hash)) {
+        if !p.refs().iter().any(|m| matches!(m, Some(r) if r.hash == hash)) {
             return;
         }
         let Some(link) = self.by_peer.get(&peer).and_then(|id| self.conns.get(id)).map(|c| c.link.clone()) else { return };
@@ -1282,6 +1246,8 @@ impl App {
                         "av" => p.av = Some(r),
                         "bn" => p.bn = Some(r),
                         "ef" => p.ef = Some(r),
+                        "wp" => p.wp = Some(r),
+                        "dc" => p.dc = Some(r),
                         _ => return,
                     }
                     self.save();
@@ -1307,7 +1273,7 @@ impl App {
                         Ok(n) => {
                             self.mark(n);
                             self.outgoing.insert(fid, OutFile { path, key: key.clone() });
-                            let m = format!("📎 offered “{name}” ({}) — waiting for someone to /get it", human(size));
+                            let m = format!("📎 offered “{name}” ({}) — waiting for them to accept it", human(size));
                             self.push(&key, "", &m, true);
                         }
                         Err(e) => self.note(&format!("error: {e}")),
@@ -1379,67 +1345,6 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------ input
-
-    pub async fn on_key(&mut self, k: KeyEvent) -> bool {
-        if k.kind == KeyEventKind::Release {
-            return false;
-        }
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        match k.code {
-            KeyCode::Char('c') | KeyCode::Char('q') if ctrl => return true,
-            KeyCode::Char('n') if ctrl => self.switch(1),
-            KeyCode::Char('p') if ctrl => self.switch(-1),
-            KeyCode::Char('u') if ctrl => {
-                self.input.clear();
-                self.pos = 0;
-            }
-            KeyCode::Tab => self.switch(1),
-            KeyCode::BackTab => self.switch(-1),
-            KeyCode::Char(c) if !ctrl => {
-                self.input.insert(self.pos, c);
-                self.pos += 1;
-            }
-            KeyCode::Backspace if self.pos > 0 => {
-                self.pos -= 1;
-                self.input.remove(self.pos);
-            }
-            KeyCode::Delete if self.pos < self.input.len() => {
-                self.input.remove(self.pos);
-            }
-            KeyCode::Left => self.pos = self.pos.saturating_sub(1),
-            KeyCode::Right => self.pos = (self.pos + 1).min(self.input.len()),
-            KeyCode::Home => self.pos = 0,
-            KeyCode::End => self.pos = self.input.len(),
-            KeyCode::PageUp => self.scroll += 8,
-            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(8),
-            KeyCode::Esc => self.scroll = 0,
-            KeyCode::Enter => {
-                let line: String = self.input.drain(..).collect();
-                self.pos = 0;
-                self.scroll = 0;
-                let line = line.trim().to_string();
-                if line.starts_with('/') && !line.starts_with("//") {
-                    if let Err(e) = self.command(&line).await {
-                        self.note(&format!("error: {e}"));
-                    }
-                } else if !line.is_empty() {
-                    let t = if line.starts_with("//") { line[1..].to_string() } else { line };
-                    self.send_text(t).await;
-                }
-            }
-            _ => {}
-        }
-        false
-    }
-
-    fn switch(&mut self, d: i32) {
-        let n = self.convos.len() as i32;
-        self.cur = ((self.cur as i32 + d).rem_euclid(n)) as usize;
-        self.convos[self.cur].unread = 0;
-        self.scroll = 0;
-    }
-
     async fn send_text(&mut self, text: String) {
         let text: String = text.chars().take(MAX_TEXT).collect();
         let Some(key) = self.convos[self.cur].key.clone() else {
@@ -1480,11 +1385,6 @@ impl App {
         let a: Vec<&str> = line[1..].split_whitespace().collect();
         let Some(cmd) = a.first() else { return Ok(()) };
         match *cmd {
-            "help" => {
-                for l in HELP {
-                    self.note(l);
-                }
-            }
             "me" => {
                 let addr = self.my_addr.clone().unwrap_or_else(|| "<your-address>:PORT".into());
                 self.note(&format!("ID: {}", hex(&self.ident.pk)));
@@ -1538,7 +1438,7 @@ impl App {
                 self.convos[i].unread = 0;
                 match self.addr_of(&pk) {
                     Some(ad) => self.dial(pk, ad),
-                    None => self.note("no address saved — they must connect to you (they need your invite from /me)"),
+                    None => self.note("No address saved for them yet. Ask them to add you; once they connect, this chat goes live."),
                 }
             }
             "group" => match a.get(1).copied() {
@@ -1562,7 +1462,7 @@ impl App {
                     } else {
                         "mesh group created: everyone links to everyone, no middleman"
                     });
-                    self.note("now /group invite <contact>");
+                    self.note("Group created. Use the invite button to add friends.");
                 }
                 Some("invite") => {
                     let Some(Key::Group(gid)) = self.convos[self.cur].key.clone() else { bail!("open a group first") };
@@ -1570,7 +1470,7 @@ impl App {
                     let pk = self.contact_pk(name).ok_or_else(|| anyhow!("no such contact"))?;
                     let g = self.group(&gid).ok_or_else(|| anyhow!("unknown group"))?;
                     let caddr = self.addr_of(&pk);
-                    let linkid = *self.by_peer.get(&pk).ok_or_else(|| anyhow!("connect to them first (/dm {name})"))?;
+                    let linkid = *self.by_peer.get(&pk).ok_or_else(|| anyhow!("connect to them first"))?;
                     // tell existing members first so they will accept the newcomer
                     if !g.members.iter().any(|m| m.pk == hex(&pk)) {
                         let out = self.out_for(&Key::Group(gid))?;
@@ -1638,7 +1538,7 @@ impl App {
                 }
                 self.vault.servers.push(Server { name: name.to_string(), pk: hex(&pk), addr });
                 self.save();
-                self.note(&format!("server {name} saved (fingerprint {}). Now /join {name} <channel>", fp(&pk)));
+                self.note(&format!("server {name} saved (fingerprint {}). Next, join a channel from the + menu.", fp(&pk)));
             }
             "join" => {
                 let (Some(server), Some(chan)) = (a.get(1), a.get(2)) else { bail!("usage: /join <server> <channel> [passcode]") };
@@ -1800,6 +1700,18 @@ impl App {
                 if let Some(n) = v["fx"].as_u64() {
                     p.fx = n.min(8) as u8;
                 }
+                if let Some(n) = v["deco"].as_u64() {
+                    p.deco = n.min(24) as u8;
+                }
+                if let Some(n) = v["ptheme"].as_u64() {
+                    p.ptheme = n.min(24) as u8;
+                }
+                if let Some(n) = v["card"].as_u64() {
+                    p.card = n.min(2) as u8;
+                }
+                if let Some(n) = v["c2"].as_u64() {
+                    p.c2 = if n == 0 { 0 } else { (n as u32) | 0xFF00_0000 };
+                }
                 self.save();
                 self.broadcast_profile();
             }
@@ -1811,16 +1723,20 @@ impl App {
                     "av" => (media::MAX_AVATAR, false),
                     "bn" => (media::MAX_BANNER, false),
                     "ef" => (media::MAX_EFFECT, true),
-                    _ => bail!("usage: /pmedia av|bn|ef <path|->"),
+                    "wp" => (media::MAX_WALLPAPER, false),
+                    "dc" => (media::MAX_DECO, false),
+                    _ => bail!("usage: /pmedia av|bn|ef|wp|dc <path|->"),
                 };
                 if path.is_empty() {
-                    bail!("usage: /pmedia av|bn|ef <path|->");
+                    bail!("usage: /pmedia av|bn|ef|wp|dc <path|->");
                 }
                 if path == "-" {
                     let p = &mut self.vault.profile;
                     match slot {
                         "av" => p.av = None,
                         "bn" => p.bn = None,
+                        "wp" => p.wp = None,
+                        "dc" => p.dc = None,
                         _ => p.ef = None,
                     }
                     self.save();
