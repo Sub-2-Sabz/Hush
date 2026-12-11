@@ -7,7 +7,8 @@ name = "hush"
 version = "0.5.0"
 edition = "2021"
 description = "Serverless end-to-end encrypted messenger core: Tor, Noise, encrypted vault, profiles and file sharing"
-license = "MIT"
+license = "GPLv3"
+autobins = false
 
 [lib]
 name = "hush"
