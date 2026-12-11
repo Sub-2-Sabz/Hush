@@ -35,9 +35,13 @@ class StatusCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final ready = h.addr.isNotEmpty;
-    final title = ready ? 'You are reachable' : (h.tor ? 'Setting up your Tor address' : 'Tor is off');
-    final sub = ready ? 'Friends can connect to you privately, no server involved.' : (h.tor ? 'Takes up to a minute the first time. Keep the app open.' : 'Turn Tor on in Settings to reach friends.');
+    final ready = h.addr.isNotEmpty && !h.torFailed;
+    final title = h.torFailed
+        ? 'Tor could not start'
+        : (ready ? 'You are reachable' : (h.tor ? 'Setting up your Tor address' : 'Tor is off'));
+    final sub = h.torFailed
+        ? (h.torWhy.isEmpty ? 'Tap Try again.' : h.torWhy)
+        : (ready ? 'Friends can connect to you privately, no server involved.' : (h.tor ? 'Takes up to a minute the first time. Keep the app open.' : 'Turn Tor on in Settings to reach friends.'));
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
       child: DecoratedBox(
@@ -63,9 +67,10 @@ class StatusCard extends StatelessWidget {
                   Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
                 ]),
                 const SizedBox(height: 2),
-                Text(sub, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                Text(sub, maxLines: h.torFailed ? 5 : 3, overflow: TextOverflow.ellipsis, style: tt.bodySmall?.copyWith(color: h.torFailed ? cs.error : cs.onSurfaceVariant)),
               ]),
             ),
+            if (h.torFailed) Padding(padding: const EdgeInsets.only(left: 8), child: FilledButton.tonal(onPressed: h.retryTor, child: const Text('Try again'))),
           ]),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 6, children: [
@@ -334,7 +339,7 @@ class MeTab extends StatelessWidget {
           actions: [
             FilledButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileEditor(h: h))), icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile')),
             FilledButton.tonalIcon(onPressed: () => showInvite(context, h), icon: const Icon(Icons.qr_code_2), label: const Text('My invite')),
-            FilledButton.tonalIcon(onPressed: () => Clipboard.setData(ClipboardData(text: h.invite)), icon: const Icon(Icons.copy), label: const Text('Copy invite')),
+            FilledButton.tonalIcon(onPressed: h.addr.isEmpty ? null : () => Clipboard.setData(ClipboardData(text: h.invite)), icon: const Icon(Icons.copy), label: Text(h.addr.isEmpty ? 'Getting address…' : 'Copy invite')),
           ],
         ),
       ),

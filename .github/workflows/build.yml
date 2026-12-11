@@ -11,7 +11,7 @@ permissions:
 
 env:
   # Feature sets for the bundled Tor program (Arti). If a build says "unknown feature", adjust here.
-  ARTI_FEATURES: onion-service-service,static-sqlite
+  ARTI_FEATURES: onion-service-client,onion-service-service,static-sqlite
   ARTI_FEATURES_ANDROID: tokio,rustls,compression,static-sqlite,onion-service-client,onion-service-service
 
 jobs:

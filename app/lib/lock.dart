@@ -38,11 +38,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     final cover = s != AppLifecycleState.resumed && Account.session != null && Account.lockEnabled;
     if (cover != _cover) setState(() => _cover = cover);
-    if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) _left ??= DateTime.now();
+    if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
+      if (!Account.isAway) {
+        _left ??= DateTime.now();
+        // lock the moment you leave, so nothing is visible when you come back
+        if (Account.lockAfter == 0) Account.lockNow();
+      }
+    }
     if (s == AppLifecycleState.resumed) {
       final l = _left;
       _left = null;
-      if (l != null) Account.maybeLock(DateTime.now().difference(l));
+      if (l != null && !Account.isAway) Account.maybeLock(DateTime.now().difference(l));
     }
   }
 
@@ -53,7 +59,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       FocusManager.instance.primaryFocus?.unfocus();
       final r = PageRouteBuilder<void>(
         opaque: true,
-        transitionDuration: const Duration(milliseconds: 220),
+        // when you come back to the app it is already locked: no fade, nothing shows through
+        transitionDuration: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ? const Duration(milliseconds: 220) : Duration.zero,
         reverseTransitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (_, __, ___) => const PopScope(canPop: false, child: LockScreen()),
         transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),

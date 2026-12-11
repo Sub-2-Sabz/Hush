@@ -59,7 +59,7 @@ class Account {
   static bool get hasBio => meta['bio'] == true;
   static bool get lockEnabled => meta['lock'] == true && File(p.join(home, 'lock.json')).existsSync();
   static bool get isDecoy => activeHome != null && activeHome != home;
-  static int get lockAfter => prefs.getInt('lockAfter') ?? 60; // seconds away before the app locks
+  static int get lockAfter => prefs.getInt('lockAfter') ?? 0; // seconds away before the app locks (0 = as soon as you leave)
   static bool get updateCheck => prefs.getBool('updateCheck') ?? true; // look for a new version on each start
   static bool get bg => prefs.getBool('bg') ?? true; // stay connected in the background (Android)
   static bool get fxOn => prefs.getBool('fx') ?? true; // play contacts' video effects
@@ -106,7 +106,7 @@ class Account {
       final r = await Native.backup(activeHome ?? home, tmpFile.path);
       if (r['ok'] != true) return (r['error'] ?? 'backup failed').toString();
       final bytes = await tmpFile.readAsBytes();
-      final uri = await FilePicker.saveFile(dialogTitle: 'Save your Hush backup', fileName: 'Hush-backup.hbk', bytes: bytes);
+      final uri = await Account.away(() => FilePicker.saveFile(dialogTitle: 'Save your Hush backup', fileName: 'Hush-backup.hbk', bytes: bytes));
       if (uri == null) return 'Backup was not saved.';
       try {
         final f = File(uri.toFilePath());
@@ -167,6 +167,22 @@ class Account {
       fxDir.deleteSync(recursive: true);
     } catch (_) {}
     MediaCache.clear();
+  }
+
+  // Picking a file or using the fingerprint sensor sends Hush to the background for a moment.
+  // That must not lock the app, so those calls are wrapped in [away].
+  static int _ext = 0;
+  static DateTime _extUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  static bool get isAway => _ext > 0 || DateTime.now().isBefore(_extUntil);
+
+  static Future<T> away<T>(Future<T> Function() f) async {
+    _ext++;
+    try {
+      return await f();
+    } finally {
+      _ext--;
+      _extUntil = DateTime.now().add(const Duration(seconds: 2));
+    }
   }
 
   static void lockNow() {
@@ -276,7 +292,7 @@ class Account {
   /// Biometric prompt only (nothing is read back).
   static Future<bool> bioAuth() async {
     try {
-      return await _la.authenticate(localizedReason: 'Unlock Hush');
+      return await Account.away(() => _la.authenticate(localizedReason: 'Unlock Hush'));
     } catch (_) {
       return false;
     }
@@ -294,7 +310,7 @@ class Account {
   static Future<bool> enableBio() async {
     if (master == null || isDecoy || !await bioAvailable()) return false;
     try {
-      if (!await _la.authenticate(localizedReason: 'Enable biometric unlock for Hush')) return false;
+      if (!await Account.away(() => _la.authenticate(localizedReason: 'Enable biometric unlock for Hush'))) return false;
       await _ss.write(key: 'hush.master', value: master);
       meta['bio'] = true;
       await saveMeta();
@@ -314,7 +330,7 @@ class Account {
 
   static Future<String?> bioUnlock() async {
     try {
-      if (!await _la.authenticate(localizedReason: 'Unlock Hush')) return null;
+      if (!await Account.away(() => _la.authenticate(localizedReason: 'Unlock Hush'))) return null;
       return await _ss.read(key: 'hush.master');
     } catch (_) {
       return null;

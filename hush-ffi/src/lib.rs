@@ -118,18 +118,9 @@ fn open_core(home: String, pass: String, port: u16, tor: i32, lan: bool, addr: S
     }
     if tor == 1 || tor == 2 {
         let (d, tx) = (dir.join("tor"), loc_tx.clone());
-        rt.spawn(async move {
-            match net::start_tor(&d, port, tor == 2).await {
-                Ok(t) => {
-                    let _ = tx.send(Local::Tor(Ok((t.socks, t.onion.clone()))));
-                    std::future::pending::<()>().await;
-                    drop(t);
-                }
-                Err(e) => {
-                    let _ = tx.send(Local::Tor(Err(e.to_string())));
-                }
-            }
-        });
+        app.tor_state = "starting".into();
+        app.tor_cfg = Some((d.clone(), port, tor == 2));
+        rt.spawn(hush::app::tor_task(d, port, tor == 2, tx));
     }
     if lan {
         let (pk, al, tx) = (ident.pk, allowed.clone(), loc_tx.clone());

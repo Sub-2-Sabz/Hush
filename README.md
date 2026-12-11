@@ -10,9 +10,9 @@
 
 <p align="center">
   <a href="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml"><img src="https://github.com/Sub-2-Sabz/Hush/actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/status-beta%200.5-F2B345" alt="beta 0.5">
+  <img src="https://img.shields.io/badge/status-beta%200.5.6-F2B345" alt="beta 0.5.6">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-444" alt="platforms">
-  <img src="https://shields.io" alt="GPLv3">
+  <img src="https://img.shields.io/badge/license-GPLv3-444" alt="GPLv3">
 </p>
 
 > **Beta.** Hush has not had an independent security review. Use it for everyday privacy, and do not rely on it where a leak could put someone in danger. See [Security](#security) and [Known limits](#known-limits).
@@ -90,6 +90,7 @@ Hush looks at this repository's latest release every time it opens (over Tor, un
 ### Known limits
 
 - **Not audited.** "Very hard to break" is a goal, not a proof.
+- **Both of you must be online.** There is no server to hold messages, so a first connection needs both devices open with Tor ready (the home card says "You are reachable"). The first start can take a few minutes while your onion address is published. If Tor will not start, the card shows why and a Try again button; the details are in `tor/tor.log` in the app's data folder.
 - **Tor onion hosting in Arti is experimental.** It lacks some denial-of-service and guard protections that classic Tor has.
 - **Group and channel keys are shared and static.** There is no per-message forward secrecy, and removing a member needs a new group or passcode. Direct chats have forward secrecy per connection.
 - **Metadata.** A star hub or a relay you use sees who talks, when and how much, but not the content.
@@ -153,4 +154,6 @@ Issues and pull requests are welcome. Please keep changes small and focused, run
 
 ## License
 
-[MIT](LICENSE)
+Hush is free software, released under the [GNU General Public License v3](LICENSE). Copyright (C) 2026 Quartz Development.
+
+You may use, study, share and change it. If you share a modified version, you must share its source under the same license.

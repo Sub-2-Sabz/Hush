@@ -4,11 +4,10 @@ resolver = "2"
 
 [package]
 name = "hush"
-version = "0.5.0"
+version = "0.5.6"
 edition = "2021"
 description = "Serverless end-to-end encrypted messenger core: Tor, Noise, encrypted vault, profiles and file sharing"
-license = "GPLv3"
-autobins = false
+license = "GPL-3.0-only"
 
 [lib]
 name = "hush"

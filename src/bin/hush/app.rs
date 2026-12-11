@@ -134,6 +134,9 @@ pub struct App {
     pub status: String,
     pub my_addr: Option<String>,
     pub tor: bool,
+    /// off | starting | ready | failed: <why>
+    pub tor_state: String,
+    pub tor_cfg: Option<(PathBuf, u16, bool)>,
     pub listening: Option<u16>,
     conns: HashMap<u64, Conn>,
     by_peer: HashMap<[u8; 32], u64>,
@@ -229,6 +232,8 @@ impl App {
             status: String::new(),
             my_addr: None,
             tor: false,
+            tor_state: "off".into(),
+            tor_cfg: None,
             listening: None,
             conns: HashMap::new(),
             by_peer: HashMap::new(),
@@ -339,7 +344,7 @@ impl App {
         json!({
             "cur": self.cur, "header": self.header(), "fp": fp(&self.ident.pk),
             "id": hex(&self.ident.pk), "invite": if addr.is_empty() { hex(&self.ident.pk) } else { format!("{}@{}", hex(&self.ident.pk), addr) },
-            "addr": addr, "tor": self.tor, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
+            "addr": addr, "tor": self.tor, "torState": self.tor_state, "status": self.status, "tz": self.vault.tz, "socks": self.net.socks.load(std::sync::atomic::Ordering::Relaxed),
             "contacts": contacts, "convos": convos, "lines": lines, "requests": self.requests_json(),
             "me": self.pjson(Some(&self.vault.profile))
         })
@@ -396,6 +401,9 @@ impl App {
         let ts = ts.min(now());
         let unread = i != self.cur;
         let c = &mut self.convos[i];
+        if sys && c.lines.last().map_or(false, |m| m.sys && m.text == text) {
+            return; // the same notice twice in a row is just noise
+        }
         if dedupe
             && c.lines.iter().rev().take(300).any(|m| !m.sys && m.who == who && m.text == text && m.ts.abs_diff(ts) <= 5)
         {
@@ -1205,6 +1213,7 @@ impl App {
         match l {
             Local::Err(e) => self.note(&format!("error: {e}")),
             Local::Tor(Ok((socks, onion))) => {
+                self.tor_state = "ready".into();
                 self.net.socks.store(socks, std::sync::atomic::Ordering::Relaxed);
                 if onion.is_empty() {
                     self.sys("tor ready (outbound only — turn on onion hosting in Settings to receive connections)");
@@ -1221,7 +1230,10 @@ impl App {
                     }
                 }
             }
-            Local::Tor(Err(e)) => self.sys(&format!("tor failed: {e} (staying offline for non-LAN peers)")),
+            Local::Tor(Err(e)) => {
+                self.tor_state = format!("failed: {}", clean(&e));
+                self.sys(&format!("Tor could not start: {e}"));
+            }
             Local::Lan { pk, addr } => {
                 if self.vault.contacts.iter().any(|c| c.pk == hex(&pk)) && !self.by_peer.contains_key(&pk) {
                     let n = self.name_of(&pk);
@@ -1369,7 +1381,11 @@ impl App {
                         return;
                     }
                 }
-                self.note(&format!("error: {e}"));
+                if e.to_string() == "not connected" {
+                    self.note("Not connected yet. Hush keeps trying while both of you are online with Tor ready.");
+                } else {
+                    self.note(&format!("error: {e}"));
+                }
             }
         }
     }
@@ -1438,7 +1454,7 @@ impl App {
                 self.convos[i].unread = 0;
                 match self.addr_of(&pk) {
                     Some(ad) => self.dial(pk, ad),
-                    None => self.note("No address saved for them yet. Ask them to add you; once they connect, this chat goes live."),
+                    None => self.note("You do not have their address yet. Ask them for a fresh invite once their Tor address is ready, or wait for them to connect to you."),
                 }
             }
             "group" => match a.get(1).copied() {
@@ -1610,6 +1626,15 @@ impl App {
                         Err(e) => Local::Err(e.to_string()),
                     });
                 });
+            }
+            "torretry" => {
+                if !self.tor_state.starts_with("failed") {
+                    bail!("Tor is not in a failed state");
+                }
+                if let Some((d, port, host)) = self.tor_cfg.clone() {
+                    self.tor_state = "starting".into();
+                    tokio::spawn(tor_task(d, port, host, self.loc.clone()));
+                }
             }
             "request" => {
                 let name = a.get(1).ok_or_else(|| anyhow!("usage: /request <name>"))?;
@@ -1816,4 +1841,19 @@ async fn stream_file(path: PathBuf, fid: [u8; 16], out: Out) -> Result<()> {
         out.emit(Kind::Chunk(c), false, true).await?;
     }
     Ok(())
+}
+
+
+/// Runs the bundled Tor for as long as the engine lives and reports how it went.
+pub async fn tor_task(dir: PathBuf, port: u16, host: bool, tx: UnboundedSender<Local>) {
+    match net::start_tor(&dir, port, host).await {
+        Ok(t) => {
+            let _ = tx.send(Local::Tor(Ok((t.socks, t.onion.clone()))));
+            std::future::pending::<()>().await;
+            drop(t);
+        }
+        Err(e) => {
+            let _ = tx.send(Local::Tor(Err(e.to_string())));
+        }
+    }
 }

@@ -93,7 +93,7 @@ class Backup {
     try {
       final data = pack(Account.dir);
       final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      final path = await FilePicker.saveFile(dialogTitle: 'Save Hush backup', fileName: 'Hush-backup-$stamp.hushbak', bytes: data);
+      final path = await Account.away(() => FilePicker.saveFile(dialogTitle: 'Save Hush backup', fileName: 'Hush-backup-$stamp.hushbak', bytes: data));
       return path == null ? 'Backup cancelled' : 'Backup saved. Keep it safe: you also need your password to use it.';
     } catch (e) {
       return 'Backup failed: $e';
@@ -103,7 +103,7 @@ class Backup {
   /// Picks a backup file and restores it. Returns an error message, or null on success.
   static Future<String?> restore() async {
     try {
-      final r = await FilePicker.pickFiles();
+      final r = await Account.away(() => FilePicker.pickFiles());
       if (r.isEmpty) return 'cancelled';
       final path = r.single.path;
       if (path == null) return 'Could not read that file.';

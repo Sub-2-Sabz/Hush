@@ -152,11 +152,11 @@ class _SettingsPageState extends State<SettingsPage> {
                           leading: const Icon(Icons.timer_outlined),
                           title: const Text('Lock after leaving'),
                           trailing: DropdownButton<int>(
-                            value: _afters.any((a) => a.$1 == Account.lockAfter) ? Account.lockAfter : 60,
+                            value: _afters.any((a) => a.$1 == Account.lockAfter) ? Account.lockAfter : 0,
                             underline: const SizedBox.shrink(),
                             items: [for (final a in _afters) DropdownMenuItem(value: a.$1, child: Text(a.$2))],
                             onChanged: (v) async {
-                              await Account.prefs.setInt('lockAfter', v ?? 60);
+                              await Account.prefs.setInt('lockAfter', v ?? 0);
                               setState(() {});
                             },
                           ),

@@ -101,7 +101,7 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _restore() async {
-    final r = await FilePicker.pickFiles();
+    final r = await Account.away(() => FilePicker.pickFiles());
     if (r.isEmpty) return;
     final path = r.single.path;
     if (path == null) return;
@@ -122,7 +122,7 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _pickKey() async {
-    final r = await FilePicker.pickFiles();
+    final r = await Account.away(() => FilePicker.pickFiles());
     if (r.isEmpty) return;
     final path = r.single.path;
     if (path != null) setState(() => _keyfile = path);
@@ -131,7 +131,7 @@ class _AuthPageState extends State<AuthPage> {
   Future<void> _genKey() async {
     final rnd = Random.secure();
     final bytes = Uint8List.fromList(List.generate(64, (_) => rnd.nextInt(256)));
-    final uri = await FilePicker.saveFile(dialogTitle: 'Save your Hush key file', fileName: 'hush.key', bytes: bytes);
+    final uri = await Account.away(() => FilePicker.saveFile(dialogTitle: 'Save your Hush key file', fileName: 'hush.key', bytes: bytes));
     if (uri == null) return;
     final path = uri.toFilePath();
     try {

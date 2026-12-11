@@ -4,7 +4,7 @@ cargo build --release -p hush_ffi
 New-Item -ItemType Directory -Force app\native | Out-Null
 Copy-Item target\release\hush_core.dll app\native\
 if (-not (Test-Path app\native\arti.exe)) {
-  $f = if ($env:ARTI_FEATURES) { $env:ARTI_FEATURES } else { "onion-service-service" }
+  $f = if ($env:ARTI_FEATURES) { $env:ARTI_FEATURES } else { "onion-service-client,onion-service-service" }
   cargo install arti --locked --root target\arti --features $f
   Copy-Item target\arti\bin\arti.exe app\native\
 }

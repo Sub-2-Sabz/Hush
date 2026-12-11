@@ -151,7 +151,7 @@ class _ChatListState extends State<ChatList> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: cs.primary.withOpacity(.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: cs.primary.withOpacity(.4)), boxShadow: glow(cs.primary, blur: 10, a: .2)),
-            child: Text('BETA 0.5', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
+            child: Text('BETA 0.5.6', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.primary, fontWeight: FontWeight.w700, letterSpacing: .8, fontSize: 9)),
           ),
           const Spacer(),
           IconButton(
@@ -337,7 +337,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Future<void> _attach() async {
-    final r = await FilePicker.pickFiles();
+    final r = await Account.away(() => FilePicker.pickFiles());
     if (r.isEmpty) return;
     final path = r.single.path;
     if (path != null) h.submit('/send $path');
@@ -798,7 +798,7 @@ void showInvite(BuildContext context, Hush h) {
   showDialog<void>(
     context: context,
     builder: (ctx) => ListenableBuilder(listenable: h, builder: (_, __) {
-      final ready = h.addr.isNotEmpty;
+      final ready = h.addr.isNotEmpty && !h.torFailed;
       return AlertDialog(
       title: const Text('My invite'),
       content: SizedBox(
@@ -806,16 +806,18 @@ void showInvite(BuildContext context, Hush h) {
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (ready) Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), boxShadow: glow(cs.primary, blur: 26, a: .25)), child: QrImageView(data: h.invite, size: 200)),
-            const SizedBox(height: 12),
-            SelectableText(h.invite, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            if (ready) const SizedBox(height: 12),
+            if (ready) SelectableText(h.invite, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            if (!ready) Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: h.torFailed ? Icon(Icons.error_outline, size: 44, color: cs.error) : const SizedBox(width: 36, height: 36, child: CircularProgressIndicator(strokeWidth: 3))),
             const SizedBox(height: 10),
             Text('Fingerprint: ${h.fp}', style: TextStyle(color: cs.primary, fontWeight: FontWeight.w600)),
-            if (!ready) Padding(padding: const EdgeInsets.only(top: 10), child: Text(Account.host ? 'Getting your private address through Tor. This takes up to a minute the first time. Keep the app open; this page fills in by itself.' : 'Your address is off, so friends cannot reach you. Turn on "Receive connections via my onion address" in Settings → Network, then sign in again.', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12))),
+            if (!ready) Padding(padding: const EdgeInsets.only(top: 10), child: Text(h.torFailed ? 'Tor could not start: ${h.torWhy}' : Account.host ? 'Getting your private address through Tor. This takes up to a minute the first time. Your invite appears here by itself. Do not share it before then: without the address nobody can reach you.' : 'Your address is off, so friends cannot reach you. Turn on "Receive connections via my onion address" in Settings → Network, then sign in again.', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12))),
           ]),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: h.invite)).then((_) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Invite copied')))), child: const Text('Copy')),
+        if (h.torFailed) TextButton(onPressed: h.retryTor, child: const Text('Try again')),
+        TextButton(onPressed: ready ? () => Clipboard.setData(ClipboardData(text: h.invite)).then((_) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Invite copied')))) : null, child: const Text('Copy')),
         FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(80, 44)), onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
       ],
     );

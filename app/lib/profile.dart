@@ -359,7 +359,7 @@ void showProfile(BuildContext context, Hush h, {Contact? contact, String? pk, bo
                           Navigator.pop(ctx);
                           Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileEditor(h: h)));
                         }, icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile')),
-                        FilledButton.tonalIcon(onPressed: () => Clipboard.setData(ClipboardData(text: h.invite)), icon: const Icon(Icons.copy), label: const Text('Copy invite')),
+                        FilledButton.tonalIcon(onPressed: h.addr.isEmpty ? null : () => Clipboard.setData(ClipboardData(text: h.invite)), icon: const Icon(Icons.copy), label: Text(h.addr.isEmpty ? 'Getting address…' : 'Copy invite')),
                       ]
                     : [
                         if (c!.friend && onMessage != null) FilledButton.icon(onPressed: () { Navigator.pop(ctx); onMessage(); }, icon: const Icon(Icons.chat_bubble_outline), label: const Text('Message')),
@@ -443,7 +443,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
   void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
   Future<void> _pick(String slot, {required bool video, required int cap}) async {
-    final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: video ? ['mp4'] : ['png', 'jpg', 'jpeg', 'gif', 'webp']);
+    final r = await Account.away(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: video ? ['mp4'] : ['png', 'jpg', 'jpeg', 'gif', 'webp']));
     if (r.isEmpty) return;
     final path = r.single.path;
     if (path == null) return;

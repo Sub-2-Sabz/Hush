@@ -399,16 +399,6 @@ fn find_tor_bin() -> Option<std::path::PathBuf> {
     on_path(&format!("arti{ext}")).or_else(|| on_path(&format!("tor{ext}")))
 }
 
-async fn wait_port(port: u16, secs: u64) -> bool {
-    for _ in 0..secs * 2 {
-        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    false
-}
-
 fn find_onion(text: &str) -> Option<String> {
     text.split_whitespace()
         .map(|w| w.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '.')))
@@ -416,22 +406,96 @@ fn find_onion(text: &str) -> Option<String> {
         .map(|w| w.to_string())
 }
 
+fn strip_ansi(t: &str) -> String {
+    let mut o = String::new();
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            for d in it.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
+/// The last few lines Tor wrote, so a failure can say why instead of just "did not start".
+fn log_tail(p: &Path) -> String {
+    let t = strip_ansi(&std::fs::read_to_string(p).unwrap_or_default());
+    let l: Vec<&str> = t.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let tail = l[l.len().saturating_sub(4)..].join(" | ");
+    let n = tail.chars().count();
+    tail.chars().skip(n.saturating_sub(320)).collect()
+}
+
+/// Wait until Tor listens, but give up early (with its own log) if the program already quit.
+async fn wait_up(child: &mut tokio::process::Child, port: u16, secs: u64, log: &Path) -> Result<()> {
+    for _ in 0..secs * 2 {
+        if let Some(st) = child.try_wait()? {
+            bail!("Tor stopped right after starting ({st}): {}", log_tail(log));
+        }
+        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    bail!("Tor did not start listening in time: {}", log_tail(log))
+}
+
+/// Ask Arti for the onion address of our service. Returns the address, or why not.
+async fn arti_onion(bin: &Path, cfgp: &Path, generate: bool, secs: u64) -> std::result::Result<String, String> {
+    let mut why = String::new();
+    let subs: [&str; 2] = ["onion-address", "onion-name"];
+    for sub in subs {
+        let mut c = tokio::process::Command::new(bin);
+        c.arg("-c").arg(cfgp).args(["hss", "--nickname", "hush", sub]);
+        if generate {
+            c.arg("--generate=if-needed");
+        }
+        c.stdin(std::process::Stdio::null()).kill_on_drop(true);
+        match timeout(Duration::from_secs(secs), c.output()).await {
+            Ok(Ok(o)) => {
+                let t = strip_ansi(&format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)));
+                if let Some(h) = find_onion(&t) {
+                    return Ok(h);
+                }
+                why = t.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect();
+            }
+            Ok(Err(e)) => why = e.to_string(),
+            Err(_) => why = "timed out".into(),
+        }
+    }
+    Err(why)
+}
+
 /// Start the bundled Tor. `host`: also publish `port` as an onion service (experimental in Arti).
 pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
     tokio::fs::create_dir_all(dir).await?;
     let bin = find_tor_bin().ok_or_else(|| anyhow!("bundled Tor (arti) not found next to the app"))?;
-    let is_arti = bin.to_string_lossy().to_lowercase().contains("arti");
+    let is_arti = bin.file_name().map(|n| n.to_string_lossy().to_lowercase().contains("arti")).unwrap_or(false);
     let socks = {
         let l = std::net::TcpListener::bind("127.0.0.1:0")?;
         l.local_addr()?.port()
     };
     let quiet = std::process::Stdio::null;
+    let logp = dir.join("tor.log");
+    crate::util::write_private(&logp, b"")?;
+    let to_log = || -> Result<std::process::Stdio> { Ok(std::fs::OpenOptions::new().append(true).open(&logp)?.into()) };
     if is_arti {
         let mut cfg = format!(
             "[proxy]\nsocks_listen = {socks}\n\n[storage]\ncache_dir = {}\nstate_dir = {}\n\n[logging]\nconsole = \"warn\"\n",
             q(&dir.join("cache")),
             q(&dir.join("state"))
         );
+        // Android keeps app folders inside system folders that Arti's strict permission check rejects,
+        // so Tor quit at once. The app folder is already private to Hush by the OS, so skip that check there.
+        if cfg!(target_os = "android") {
+            cfg.push_str("\n[storage.permissions]\ndangerously_trust_everyone = true\n");
+        }
         if host {
             cfg.push_str(&format!("\n[onion_services.\"hush\"]\nproxy_ports = [[\"{port}\", \"127.0.0.1:{port}\"]]\n"));
         }
@@ -442,63 +506,38 @@ pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
         let mut early: Option<String> = None;
         let mut last_err = String::new();
         if host {
-            for sub in [
-                vec!["hss", "--nickname", "hush", "onion-address", "--generate=if-needed"],
-                vec!["hss", "--nickname", "hush", "onion-name", "--generate=if-needed"],
-            ] {
-                let out = timeout(
-                    Duration::from_secs(60),
-                    tokio::process::Command::new(&bin).arg("-c").arg(&cfgp).args(&sub).stdin(quiet()).output(),
-                )
-                .await;
-                match out {
-                    Ok(Ok(o)) => {
-                        let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                        if let Some(h) = find_onion(&t) {
-                            early = Some(format!("{h}:{port}"));
-                            break;
-                        }
-                        last_err = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(160).collect();
-                    }
-                    Ok(Err(e)) => last_err = e.to_string(),
-                    Err(_) => last_err = "timed out".into(),
-                }
+            match arti_onion(&bin, &cfgp, true, 60).await {
+                Ok(h) => early = Some(format!("{h}:{port}")),
+                Err(e) => last_err = e,
             }
         }
-        let child = tokio::process::Command::new(&bin)
+        let mut child = tokio::process::Command::new(&bin)
             .args(["proxy", "-c"])
             .arg(&cfgp)
-            .stdout(quiet())
-            .stderr(quiet())
+            .stdin(quiet())
+            .stdout(to_log()?)
+            .stderr(to_log()?)
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| anyhow!("cannot start bundled Tor: {e}"))?;
-        if !wait_port(socks, 90).await {
-            bail!("Tor did not start listening in time");
-        }
+        wait_up(&mut child, socks, 90, &logp).await?;
         if !host {
             return Ok(Tor { socks, onion: String::new(), _child: child });
         }
         if let Some(a) = early {
             return Ok(Tor { socks, onion: a, _child: child });
         }
-        for _ in 0..60 {
-            for sub in [vec!["hss", "--nickname", "hush", "onion-address"], vec!["hss", "--nickname", "hush"]] {
-                let out = timeout(
-                    Duration::from_secs(10),
-                    tokio::process::Command::new(&bin).arg("-c").arg(&cfgp).args(&sub).stdin(quiet()).output(),
-                )
-                .await;
-                if let Ok(Ok(o)) = out {
-                    let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                    if let Some(h) = find_onion(&t) {
-                        return Ok(Tor { socks, onion: format!("{h}:{port}"), _child: child });
-                    }
-                }
+        for _ in 0..40 {
+            if let Some(st) = child.try_wait()? {
+                bail!("Tor stopped ({st}): {}", log_tail(&logp));
+            }
+            match arti_onion(&bin, &cfgp, true, 15).await {
+                Ok(h) => return Ok(Tor { socks, onion: format!("{h}:{port}"), _child: child }),
+                Err(e) => last_err = e,
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
-        bail!("Tor is running but no onion address could be made ({last_err})")
+        bail!("Tor is running but no onion address could be made ({last_err}) {}", log_tail(&logp))
     }
 
     // classic C tor
@@ -509,18 +548,17 @@ pub async fn start_tor(dir: &Path, port: u16, host: bool) -> Result<Tor> {
     }
     let rcp = dir.join("torrc");
     crate::util::write_private(&rcp, rc.as_bytes())?;
-    let child = tokio::process::Command::new(&bin)
+    let mut child = tokio::process::Command::new(&bin)
         .arg("-f")
         .arg(&rcp)
-        .stdout(quiet())
-        .stderr(quiet())
+        .stdin(quiet())
+        .stdout(to_log()?)
+        .stderr(to_log()?)
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| anyhow!("cannot start tor: {e}"))?;
     if !host {
-        if !wait_port(socks, 90).await {
-            bail!("Tor did not start listening in time");
-        }
+        wait_up(&mut child, socks, 90, &logp).await?;
         return Ok(Tor { socks, onion: String::new(), _child: child });
     }
     for _ in 0..240 {

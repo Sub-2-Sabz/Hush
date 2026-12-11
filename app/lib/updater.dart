@@ -189,7 +189,7 @@ class Updater {
                         FilledButton.icon(
                           style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
                           onPressed: () async {
-                            await launchUrl(Uri.parse(u.download ?? u.page), mode: LaunchMode.externalApplication);
+                            await Account.away(() => launchUrl(Uri.parse(u.download ?? u.page), mode: LaunchMode.externalApplication));
                             if (ctx.mounted) Navigator.pop(ctx);
                           },
                           icon: const Icon(Icons.system_update_alt),

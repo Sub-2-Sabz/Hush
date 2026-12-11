@@ -11,6 +11,15 @@ class Release {
 
 /// Newest first.
 const releases = <Release>[
+  Release('0.5.6', 'Dec 2026', 'Fixes', [
+    'Tor now starts on Android: it was quitting at once because of a folder permission check',
+    'Fixes friends not being able to connect: invites now wait for your Tor address, and cannot be copied before it exists',
+    'Tor status is shown on the home card, with the reason and a Try again button if it fails',
+    'App lock now locks the moment you leave the app (it used to wait a minute) and stays locked when you come back',
+    'Picking a file or using your fingerprint no longer locks the app',
+    'Chat notices no longer repeat over and over',
+    'Hush is now released under the GNU General Public License v3',
+  ]),
   Release('0.5.0', 'Dec 2026', 'Make it yours', [
     'Avatar decorations: nine animated built-in ones, or upload your own transparent image',
     'Profile wallpapers, full profile themes with two colours, and three card styles',

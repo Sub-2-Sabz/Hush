@@ -211,6 +211,14 @@ class Hush extends ChangeNotifier {
   /// Port of the built-in Tor, 0 until it is running.
   int socks = 0;
   bool tor = false;
+
+  /// off | starting | ready | failed: <why>
+  String torState = 'off';
+  bool get torFailed => torState.startsWith('failed');
+  String get torWhy => torFailed ? torState.substring(6).trim() : '';
+
+  /// Try the built-in Tor again after it failed to start.
+  void retryTor() => submit('/torretry');
   int tz = 0;
   List<Chat> chats = [];
   List<Line> lines = [];
@@ -238,6 +246,7 @@ class Hush extends ChangeNotifier {
     status = m['status'] as String;
     socks = (m['socks'] as num?)?.toInt() ?? 0;
     tor = m['tor'] as bool;
+    torState = (m['torState'] as String?) ?? 'off';
     tz = m['tz'] as int;
     chats = [
       for (final c in m['convos'] as List)
